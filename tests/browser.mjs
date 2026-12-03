@@ -181,6 +181,21 @@ try {
   await wait('document.querySelector("form input[name=invitation]")?.value === "c".repeat(64)');
   await evaluate('document.querySelector("input[name=invitation]").form.requestSubmit()');
   await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+  await evaluate('localStorage.removeItem("fcc-supabase-auth-v1")');
+  const activationUrl = (join, hash, type) => '/shared.html?staging-test&join='+join+'#fcc_activation='+hash+'&fcc_kind='+type;
+  await navigate(activationUrl('c'.repeat(64),'e'.repeat(64),'invite'));
+  await wait('document.querySelector("h1")?.textContent === "Set your password"');
+  await click('Verify invitation');
+  await wait('document.body.innerText.includes("invalid, expired or already used")');
+  await navigate(activationUrl('c'.repeat(64),'d'.repeat(64),'magiclink'));
+  await wait('document.querySelector("h1")?.textContent === "Set your password"');
+  await click('Verify invitation');
+  await wait('document.body.innerText.includes("Invited email: invitee@example.com")');
+  await submit({password:'shortpass11',confirm:'shortpass11'});
+  await wait('document.querySelector("#status").textContent.includes("at least 12 characters")');
+  await submit({password:'newpassword123',confirm:'newpassword123'});
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+  assert.equal(await evaluate('location.href.includes("fcc_activation") || location.search.includes("join")'),false);
   console.log('PASS: Chromium auth forms, protected routes, onboarding, invite display/revocation, recovery, logout, reload persistence, auth-event clearing and local data preservation. SDK mocked; no live RLS claim.');
 } finally {
   socket?.close();chrome.kill('SIGTERM');server.close();

@@ -27,6 +27,12 @@
       },
       async signUp(args){state.calls.push(['signup',args.email]);return {data:{session:null}};},
       async resetPasswordForEmail(email,options){state.calls.push(['forgot',email,options.redirectTo]);return {};},
+      async verifyOtp({token_hash,type}){
+        if (token_hash !== 'd'.repeat(64) || !['invite','magiclink'].includes(type)) return {error:{message:'Link expired'}};
+        const next={user:{id:'user-b',email:'invitee@example.com'}};
+        localStorage.setItem(store,JSON.stringify(next));emit('SIGNED_IN',next);
+        return {data:{session:next,user:next.user}};
+      },
       async updateUser(){state.calls.push(['reset']);return {};},
       async signOut(){localStorage.removeItem(store);state.member=null;emit('SIGNED_OUT',null);return {};}
     },
