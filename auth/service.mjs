@@ -58,6 +58,21 @@ export class HouseholdService {
     if (error) throw error;
     return data;
   }
+  async homeCareChoices() {
+    const member = this.requireMember();
+    const pageSize = 500;
+    const items = [];
+    for (let offset = 0; this.membership === member; offset += pageSize) {
+      const { data, error } = await this.client.from('home_care_items').select('id,title,provider,due_date')
+        .eq('household_id', member.household_id).order('title').order('id')
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      if (this.membership !== member) break;
+      items.push(...data);
+      if (data.length < pageSize) return items;
+    }
+    return [];
+  }
   async write(domain, values, original = null) {
     const member = this.requireMember();
     // Allowlist editable columns: never update household_id, id or audit fields.
