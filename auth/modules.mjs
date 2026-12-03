@@ -11,7 +11,7 @@ const sections = {
 };
 const specs = {
   events: ['household_events','calendarRows',null,{title:'eventTitle',event_date:'eventDate',event_time:'eventTime',notes:'eventNotes'}],
-  tasks: ['household_tasks','taskList',null,{title:'newTask',due_date:'taskDue',priority:'taskPriority',notes:'taskNotes'}],
+  tasks: ['household_tasks','taskList',null,{title:'newTask',due_date:'taskDue',priority:'taskPriority',category:'taskCategory',notes:'taskNotes'}],
   cleaning: ['cleaning_tasks','cleanRows','cleanBtn',{title:'cleanTitle',frequency:'cleanFreq',schedule:'cleanDay',assigned_to_text:'cleanPerson',notes:'cleanNotes'}],
   care: ['home_care_items','careRows','careAddBtn',{title:'careTitle',last_serviced_on:'careLast',status:'careStatus',frequency:'careFreq',due_date:'careDue',provider:'careProvider',cost:'careCost',notes:'careNotes'}],
   inventory: ['inventory_items','invRows','invBtn',{name:'invName',purchase_date:'invPurchase',warranty_until:'invWarranty',model_serial:'invModel',notes:'invNotes'}],
@@ -59,11 +59,23 @@ export function mountModule(page, target, context, reload) {
     section.append(history);
   }
   if (page === 'Tasks') {
+    const taskForm = el('newTask').closest('.form');
+    const category = field(taskForm,'task-category','Category (optional)','text',false);
+    category.id='taskCategory';
+    category.maxLength=80;
+    category.setAttribute('list','taskCategoryChoices');
+    taskForm.querySelector('button').before(category.closest('label'));
+    taskForm.append(node('datalist',null,{id:'taskCategoryChoices'}));
     const filter = field(section,'task-filter','Priority',['All priorities','High','Normal','Low']);
     filter.closest('label').classList.add('shared-task-filter');
     filter.id='taskFilter';
     el('taskList').before(filter.closest('label'));
     filter.addEventListener('change',()=>paint());
+    const categoryFilter = field(section,'task-category-filter','Filter by category',[]);
+    categoryFilter.id='taskCategoryFilter';
+    categoryFilter.closest('label').classList.add('shared-task-filter');
+    el('taskList').before(categoryFilter.closest('label'));
+    categoryFilter.addEventListener('change',()=>paint());
   }
   if (page === 'Calendar') {
     const month = field(section,'calendar-month','Calendar month','month',true,today.slice(0,7));
@@ -127,7 +139,7 @@ export function mountModule(page, target, context, reload) {
           throw new Error('Complete the required fields.');
         }
         values[column] = input.type==='number' ? Number(input.value) :
-          ['date','time'].includes(input.type) ? input.value || null : input.value.trim();
+          ['date','time'].includes(input.type) || (key==='tasks' && column==='category') ? input.value.trim() || null : input.value.trim();
       }
       const existing = rows[table] || [];
       let original = editing;
@@ -140,7 +152,7 @@ export function mountModule(page, target, context, reload) {
       if (key==='meals' && !original) original=existing.find(row=> row.day_of_week===values.day_of_week && row.meal_type===values.meal_type);
       if (key==='budgets' && !original) original=existing.find(row=>row.category===values.category);
       const payload = Object.fromEntries(domain.fields.map(([column,,type])=>[
-        column, values[column] ?? original?.[column] ?? (type==='checkbox' ? false : ['date','time','datetime-local'].includes(type) ? null : type==='number' ? 0 : '')
+        column, Object.hasOwn(values,column) ? values[column] : original?.[column] ?? (type==='checkbox' ? false : ['date','time','datetime-local'].includes(type) ? null : type==='number' ? 0 : '')
       ]));
       await service.write(domain,payload,original);
       if (!isCurrent()) return;
@@ -228,7 +240,17 @@ export function mountModule(page, target, context, reload) {
         parent.required=true;
         save.disabled=!choices.length;
       }
-      if (key==='tasks' && el('taskFilter').selectedIndex>0) visible=visible.filter(row=>row.priority===el('taskFilter').value);
+      if (key==='tasks') {
+        const categories=[...new Set(visible.map(row=>row.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+        const filter=el('taskCategoryFilter');
+        const selected=filter.value;
+        el('taskCategoryChoices').replaceChildren(...categories.map(value=>node('option',null,{value})));
+        filter.replaceChildren(node('option','All categories',{value:''}),node('option','Uncategorized',{value:'-'}),
+          ...categories.map(value=>node('option',value,{value:'category:'+value})));
+        filter.value=Array.from(filter.options).some(option=>option.value===selected) ? selected : '';
+        if (el('taskFilter').selectedIndex>0) visible=visible.filter(row=>row.priority===el('taskFilter').value);
+        if (filter.value) visible=visible.filter(row=>filter.value==='-' ? !row.category : row.category===filter.value.slice(9));
+      }
       if (key==='events') visible=visible.filter(row=>!row.event_date || row.event_date.startsWith(el('calendarMonth').value))
         .slice().sort((a,b)=>(a.event_date || '').localeCompare(b.event_date || '') || (a.event_time || '').localeCompare(b.event_time || ''));
       if (key==='transactions') visible=visible.filter(row=>row.transaction_date?.startsWith(el('financeMonth').value));
