@@ -1,7 +1,2 @@
-<h2>You’re invited to Family Command Center PRO</h2>
-{{ if and (ge (len .RedirectTo) 54) (eq (slice .RedirectTo 0 54) "https://fcc-pro-private-staging.pages.dev/shared?join=") }}
-<p>Open your household invitation and set your password.</p>
-<p><a href="{{ .RedirectTo }}#fcc_activation={{ .TokenHash }}&amp;fcc_kind=invite">Open household invitation</a></p>
-{{ else }}
-<p><a href="{{ .ConfirmationURL }}">Accept the invitation</a></p>
-{{ end }}
+<h2>Family Command Center PRO</h2>
+<p>Ask the household owner to send you an invitation from Family Command Center PRO.</p>

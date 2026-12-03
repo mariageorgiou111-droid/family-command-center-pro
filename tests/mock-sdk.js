@@ -27,16 +27,20 @@
       },
       async signUp(args){state.calls.push(['signup',args.email]);return {data:{session:null}};},
       async resetPasswordForEmail(email,options){state.calls.push(['forgot',email,options.redirectTo]);return {};},
-      async verifyOtp({token_hash,type}){
-        if (token_hash !== 'd'.repeat(64) || !['invite','magiclink'].includes(type)) return {error:{message:'Link expired'}};
-        const next={user:{id:'user-b',email:'invitee@example.com'}};
-        localStorage.setItem(store,JSON.stringify(next));emit('SIGNED_IN',next);
-        return {data:{session:next,user:next.user}};
-      },
       async updateUser(){state.calls.push(['reset']);return {};},
       async signOut(){localStorage.removeItem(store);state.member=null;emit('SIGNED_OUT',null);return {};}
     },
-    functions: { async invoke(name, {body}) { state.calls.push([name,body]); return {}; } },
+    functions: {
+      async invoke(name, { body }) {
+        state.calls.push([name, { token: body.token, submittedPassword: body.password !== undefined }]);
+        if (name !== 'activate-household-invite') return {};
+        if (body.token !== 'd'.repeat(64) || state.activated || state.revoked) return { error: { context: { status: 410 } } };
+        if (body.password === undefined) return { data: { email: 'invitee@example.com' } };
+        state.activated = true;
+        state.member = { household_id: 'home-a', user_id: 'user-a', role: 'member' };
+        return { data: { activated: true, email: 'invitee@example.com' } };
+      }
+    },
     from:query,
     async rpc(name,args){
       state.calls.push([name,args]);
@@ -53,9 +57,5 @@
     }
   };
   window.supabase={createClient(_url,_key,options){state.options=options;
-    if (new URLSearchParams(location.hash.slice(1)).get('type') === 'invite') {
-      localStorage.setItem(store,JSON.stringify({user:{id:'user-b',email:'invitee@example.com'}}));
-      history.replaceState(null,'',location.pathname+location.search);
-    }
     return client;}};
 })();

@@ -17,24 +17,18 @@ const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
 const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
 const callback = new URL(location.href);
-const joinToken = callback.searchParams.get('join');
 const callbackFragment = new URLSearchParams(callback.hash.slice(1));
-const activationHash = callbackFragment.get('fcc_activation');
-const activationType = callbackFragment.get('fcc_kind');
-const validJoin = /^[0-9a-f]{64}$/.test(joinToken || '');
-let activation = staging && activationHash !== null ? {
-  hash: activationHash,
-  type: activationType,
-  userId: '',
-  failed: !validJoin || !/^[A-Za-z0-9_-]{32,160}$/.test(activationHash) ||
-    !['invite','magiclink'].includes(activationType)
-} : null;
-let invitedPassword = staging && validJoin && callbackFragment.get('type') === 'invite';
+const activationToken = callbackFragment.get('activate');
+let activation = staging && activationToken !== null
+  ? { token: activationToken, email: '', failed: !/^[0-9a-f]{64}$/.test(activationToken) }
+  : null;
+let invitationEmail = '';
 let recovery = callback.searchParams.get('flow') === 'recovery';
-if (staging && (joinToken !== null || activation)) {
-  if (validJoin) pendingToken = joinToken;
+if (staging && (activation || callback.searchParams.has('join') || callbackFragment.has('fcc_activation'))) {
+  // Retire the previous Auth invitation links without consuming their OTP.
+  if (!activation) activation = { failed: true };
   callback.searchParams.delete('join');
-  history.replaceState(null, '', callback.pathname + callback.search + (activation ? '#onboarding' : callback.hash));
+  history.replaceState(null, '', callback.pathname + callback.search + '#onboarding');
 }
 let ready = false, busy = false, stopRecordSync;
 const recordSyncInterval = 5000;
@@ -130,7 +124,7 @@ async function logout() {
   // Remove data before waiting for the network; never clear application storage.
   const wasSession = session;
   await refreshSession(null);
-  pendingToken = ''; recovery = false; invitedPassword = false; activation = null;
+  pendingToken = ''; recovery = false; activation = null; invitationEmail = '';
   history.replaceState(null, '', location.pathname + '#login');
   const { error } = await client.auth.signOut({ scope: 'local' });
   if (error) {
@@ -147,7 +141,7 @@ function render() {
     renderActivation();
     return;
   }
-  const requested = recovery || (invitedPassword && session && !service.membership) ? 'reset' : location.hash.slice(1);
+  const requested = recovery ? 'reset' : location.hash.slice(1);
   const route = routeFor(requested, session, service.membership);
   removePrivateViews(route === 'household');
   if (session) {
@@ -160,44 +154,42 @@ function render() {
   else if (route === 'onboarding') renderOnboarding();
   else renderHousehold();
 }
+async function activateInvitation(token, password) {
+  const { data, error } = await client.functions.invoke('activate-household-invite', {
+    body: { token, password }
+  });
+  if (error?.context?.status === 410) return { invalid: true };
+  if (error) throw new Error('Unable to verify or activate the invitation. Please try again.');
+  return data;
+}
+
 function renderActivation() {
   const section = panel('Set your password');
   if (activation.failed) {
     section.append(node('p','This invitation is invalid, expired or already used. Ask the household owner to send a new invitation.'));
-    section.append(button('Back to sign in', () => run(async () => {
-      if (activation.userId && session?.user.id === activation.userId) {
-        await logout();
-      } else {
-        activation = null; pendingToken = ''; go('login');
-      }
-    }), 'secondary'));
+    section.append(button('Back to sign in', () => { activation = null; go('login'); }, 'secondary'));
     return;
   }
-  if (!activation.userId || session?.user.id !== activation.userId) {
+  if (!activation.email) {
     section.append(node('p','Verify the email invitation to continue.'));
     section.append(button('Verify invitation', () => run(async () => {
       const current = activation;
-      const { data, error } = await client.auth.verifyOtp({ token_hash: current.hash, type: current.type });
+      const result = await activateInvitation(current.token);
       if (activation !== current) return;
-      if (error || !data.session || !data.user?.email) {
-        current.failed = true;
-        render();
+      if (result.invalid) current.failed = true;
+      else if (result.signIn) {
+        pendingToken = current.token;
+        invitationEmail = result.email;
+        activation = null;
+        go('login');
+        message('Sign in with your existing account to accept this invitation.');
         return;
-      }
-      current.hash = '';
-      current.userId = data.user.id;
-      await refreshSession(data.session);
+      } else current.email = result.email;
+      render();
     })));
     return;
   }
-  if (service.membership) {
-    section.append(node('p','This account already belongs to a household. The invitation cannot be used.'));
-    section.append(button('Open my household', () => {
-      activation = null; pendingToken = ''; go('dashboard');
-    },'secondary'));
-    return;
-  }
-  section.append(node('p', `Invited email: ${session.user.email}`));
+  section.append(node('p', `Invited email: ${activation.email}`));
   const form = node('form'); section.append(form);
   const password = field(form,'password',`Password (at least ${minimumPasswordLength} characters)`,'password');
   const confirm = field(form,'confirm','Confirm password','password');
@@ -207,26 +199,33 @@ function renderActivation() {
   }
   formAction(form,'Set password and join', async () => {
     if (Array.from(password.value).length < minimumPasswordLength) throw new Error(`Password must be at least ${minimumPasswordLength} characters.`);
+    if (new TextEncoder().encode(password.value).length > 72) throw new Error('Use a password of at most 72 UTF-8 bytes.');
     if (password.value !== confirm.value) throw new Error('Passwords do not match.');
     const current = activation;
-    const token = pendingToken;
-    const joiningSession = session;
-    const { error } = await client.auth.updateUser({ password: password.value });
-    if (error) throw error;
+    const value = password.value;
+    const result = await activateInvitation(current.token, value);
     if (activation !== current) return;
-    try {
-      await service.accept(token);
-    } catch (error) {
-      // The acceptance RPC checks the invitation's email, expiry and state.
+    if (result.invalid) {
       current.failed = true;
       render();
-      message(error.message || 'The household invitation could not be accepted.', true);
       return;
     }
+    if (result.signIn) {
+      pendingToken = current.token;
+      invitationEmail = result.email;
+      activation = null;
+      go('login');
+      message('Sign in with your existing account to accept this invitation.');
+      return;
+    }
+    if (!result.activated) throw new Error('Activation could not finish.');
     activation = null;
-    pendingToken = '';
-    go('dashboard');
-    await refreshSession(joiningSession);
+    invitationEmail = result.email;
+    const { error } = await client.auth.signInWithPassword({ email: result.email, password: value });
+    if (error) {
+      go('login');
+      message('Your account is active. Sign in with the password you just set.');
+    }
   });
 }
 function renderAuth(route) {
@@ -234,7 +233,7 @@ function renderAuth(route) {
   const section = panel(titles[route]);
   section.append(node('p', 'Each household member needs their own account. Use the email address your invitation was sent to.'));
   const form = node('form'); section.append(form);
-  const email = route !== 'reset' ? field(form,'email','Email','email') : null;
+  const email = route !== 'reset' ? field(form,'email','Email','email',true,invitationEmail) : null;
   const isNewPassword = route === 'signup' || route === 'reset';
   const passwordLabel = isNewPassword ? `Password (at least ${minimumPasswordLength} characters)` : 'Password';
   const password = route === 'login' || isNewPassword ? field(form,'password',passwordLabel,'password') : null;
@@ -264,7 +263,6 @@ function renderAuth(route) {
     else if (route === 'signup' && !result.data.session) message('Check your email to confirm your account, then sign in. Keep your invitation link to open again after confirmation.');
     else if (route === 'reset') {
       recovery = false;
-      invitedPassword = false;
       history.replaceState(null, '', location.pathname + '#household');
       await refreshSession(session);
       message('Password updated.');
