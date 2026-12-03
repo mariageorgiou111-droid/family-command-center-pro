@@ -9,6 +9,8 @@ const themes = [
   ['valentine','💘','Valentine’s'],['easter','🐣','Easter'],['halloween','🎃','Halloween'],['christmas','🎄','Christmas']
 ];
 
+const minimumPasswordLength = 12;
+
 const root = document.querySelector('#app');
 const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
@@ -42,7 +44,6 @@ function field(form, name, label, type = 'text', required = true, value = '') {
   } else {
     input = node('input', null, { name, type });
     if (type === 'email') input.autocomplete = 'email';
-    if (type === 'password') { input.minLength = 8; input.autocomplete = 'new-password'; }
     if (type === 'number') { input.min = '0'; input.step = '0.01'; }
   }
   input.required = required;
@@ -139,11 +140,21 @@ function renderAuth(route) {
   section.append(node('p', 'Each household member needs their own account. Use the email address your invitation was sent to.'));
   const form = node('form'); section.append(form);
   const email = route !== 'reset' ? field(form,'email','Email','email') : null;
-  const password = ['login','signup','reset'].includes(route) ? field(form,'password','Password (at least 8 characters)','password') : null;
-  if (route === 'login') password.autocomplete = 'current-password';
+  const isNewPassword = route === 'signup' || route === 'reset';
+  const passwordLabel = isNewPassword ? `Password (at least ${minimumPasswordLength} characters)` : 'Password';
+  const password = route === 'login' || isNewPassword ? field(form,'password',passwordLabel,'password') : null;
+  if (password) password.autocomplete = isNewPassword ? 'new-password' : 'current-password';
   const name = route === 'signup' ? field(form,'name','Your display name','text',false) : null;
-  const confirmation = ['signup','reset'].includes(route) ? field(form,'confirm','Confirm password','password') : null;
+  const confirmation = isNewPassword ? field(form,'confirm','Confirm password','password') : null;
+  if (isNewPassword) {
+    password.minLength = minimumPasswordLength;
+    confirmation.minLength = minimumPasswordLength;
+    confirmation.autocomplete = 'new-password';
+  }
   formAction(form,titles[route], async () => {
+    if (isNewPassword && Array.from(password.value).length < minimumPasswordLength) {
+      throw new Error(`Password must be at least ${minimumPasswordLength} characters.`);
+    }
     if (confirmation && confirmation.value !== password.value) throw new Error('Passwords do not match.');
     const redirect = new URL(location.pathname === '/' ? '/shared' : location.pathname, location.origin).href;
     let result;

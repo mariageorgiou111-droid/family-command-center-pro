@@ -102,6 +102,9 @@ try {
   // Confirmed signup, forgot-password and recovery UI paths.
   await evaluate('location.hash="signup"');await wait('document.querySelector("h1")?.textContent === "Create your account"');
   await submit({email:'new@example.com',password:'password123',confirm:'password123',name:'New member'});
+  await wait('document.querySelector("#status").textContent.includes("at least 12 characters")');
+  assert.equal(await evaluate('mockState.calls.some(call=>call[0]==="signup")'),false);
+  await submit({email:'new@example.com',password:'password1234',confirm:'password1234',name:'New member'});
   await wait('document.querySelector("#status").textContent.includes("Check your email")');
   await evaluate('location.hash="forgot"');await wait('document.querySelector("h1")?.textContent === "Reset your password"');
   await submit({email:'new@example.com'});await wait('document.querySelector("#status").textContent.includes("email will arrive")');
@@ -112,6 +115,10 @@ try {
   assert.equal(await evaluate('document.querySelector("#app").textContent.includes("owner@example.com")'),true);
   await evaluate('mockAuthEvent("PASSWORD_RECOVERY",JSON.parse(localStorage.getItem("fcc-supabase-auth-v1")))');
   await wait('document.querySelector("h1")?.textContent === "Choose a new password"');
+  assert.equal(await evaluate(`document.querySelector('input[name=password]').minLength`),12);
+  await submit({password:'shortpass11',confirm:'shortpass11'});
+  await wait('document.querySelector("#status").textContent.includes("at least 12 characters")');
+  assert.equal(await evaluate('mockState.calls.some(call=>call[0]==="reset")'),false);
   await submit({password:'newpassword123',confirm:'newpassword123'});
   await wait('document.querySelector("#status").textContent === "Password updated."');
   await click('Sign out');await wait('document.querySelector("h1")?.textContent === "Sign in"');
