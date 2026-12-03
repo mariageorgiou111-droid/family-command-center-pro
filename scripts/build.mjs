@@ -16,6 +16,25 @@ export function publicConfig(env) {
   return { url: parsed.origin, key };
 }
 
+// Keep original visual assets and markup as the source of truth. No legacy data scripts are loaded.
+export function originalAppearance(source, shared) {
+  const sidebar = source.match(/<aside>.*?<\/aside>/s)?.[0];
+  const hero = source.match(/<div class="top">.*?(?=<div id="dashboard")/s)?.[0];
+  const dashboard = source.match(/<div id="dashboard".*?(?=<div id="calendar")/s)?.[0];
+  const styles = [...source.matchAll(/<style[^>]*>(.*?)<\/style>/gs)].map(match => match[1]);
+  if (!sidebar || !hero || !dashboard || !styles.length) throw new Error('Missing original dashboard appearance.');
+  const safeHero = hero.replace(/<select[^>]*>.*?<\/select>/gs,'')
+    .replace(/ id="([^"]+)" style="([^"]+)"/g,(_,id,style) => {
+      styles.push(`#${id}{${style}}`);
+      return ` id="${id}"`;
+    });
+  const html = shared.replace('<!-- original-dashboard -->',
+    `<template id="original-shell"><div class="app">${sidebar}<main>${safeHero}<div class="household-content"></div></main></div></template>
+` +
+    `<template id="original-dashboard">${dashboard}</template>`);
+  return { html, css: styles.join('\n') };
+}
+
 export async function build(env = process.env, { allowUnconfigured = false } = {}) {
   const hasConfig = Boolean(env.SUPABASE_URL || env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY);
   // Cloudflare may validate static assets before auth has been configured.
@@ -28,19 +47,13 @@ export async function build(env = process.env, { allowUnconfigured = false } = {
   await Promise.all(['index.html', 'shared.html'].map(file => copyFile(file, `dist/${file}`)));
   await cp('auth', 'dist/auth', { recursive: true });
   const localWorkspace = await readFile('index.html','utf8');
-  const artwork = {
-    classic: localWorkspace.match(/background:#e9dfcf url\("(data:image\/[^"]+)"/)?.[1],
-    autumn: localWorkspace.match(/body\.season-autumn::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1],
-    winter: localWorkspace.match(/body\.season-winter::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1],
-    christmas: localWorkspace.match(/body\.special-christmas::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1]
-  };
-  if (Object.values(artwork).some(image => !image)) throw new Error('Missing original dashboard artwork.');
-  await writeFile('dist/auth/household-art.css',Object.entries(artwork)
-    .map(([theme,image]) => `body:has([data-season="${theme}"]){--household-background:url("${image}")}\n`).join(''));
+  const appearance = originalAppearance(localWorkspace,await readFile('shared.html','utf8'));
+  await writeFile('dist/auth/household-art.css',appearance.css);
+  await writeFile('dist/shared.html',appearance.html);
   await copyFile('index.html','dist/local.html');
   if (config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co') {
     // The staging entry opens the shared workspace. The original workspace remains on the same origin.
-    await copyFile('shared.html','dist/index.html');
+    await writeFile('dist/index.html',appearance.html);
   }
   await writeFile('dist/auth/config.js', `window.FCC_AUTH_CONFIG = ${JSON.stringify(config).replaceAll('<', '\\u003c')};\n`);
   if (!config) console.log('Built static workspaces with shared authentication disabled: public Supabase configuration is absent.');

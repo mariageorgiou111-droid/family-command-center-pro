@@ -4,13 +4,15 @@ import { createServer } from 'node:http';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { originalAppearance } from '../scripts/build.mjs';
+const appearance = originalAppearance(await readFile('index.html','utf8'),await readFile('shared.html','utf8'));
 
 const server=createServer(async(req,res)=>{
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     if(path==='/blank'){res.end('<!doctype html><title>Test</title>');return;}
-    let content=await readFile(`.${path}`);
-    if(path==='/shared.html') content=Buffer.from(content.toString().replace(/<script src="https:\/\/cdn[^>]+><\/script>/,'<script src="tests/mock-sdk.js"></script>'));
+    let content=path==='/auth/household-art.css' ? Buffer.from(appearance.css) : await readFile(`.${path}`);
+    if(path==='/shared.html') content=Buffer.from(appearance.html.replace(/<script src="https:\/\/cdn[^>]+><\/script>/,'<script src="tests/mock-sdk.js"></script>'));
     if(path==='/auth/config.js') content=Buffer.from('window.FCC_AUTH_CONFIG={url:"https://test.supabase.co",key:"sb_publishable_test"};');
     res.setHeader('Content-Type',path.endsWith('.mjs')||path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
     res.end(content);
@@ -65,12 +67,18 @@ try {
   await evaluate('location.hash="household"');
   await wait('document.querySelector("h1")?.textContent.includes("Set up")');
   await submit({household:'Our household',currency:'EUR',date:'eu'});
-  await wait('document.querySelector(".household-name")?.textContent === "Our household"');
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await wait('document.documentElement.scrollWidth <= 390');
-  await evaluate(`document.querySelector('.household-nav a[href="#settings"]').click()`);
+  await evaluate(`Array.from(document.querySelectorAll('#nav button')).find(button => button.textContent.includes('Settings')).click()`);
   await wait('document.querySelector("#app").textContent.includes("Our household · owner")');
   assert.equal(await evaluate('document.querySelector("#app").textContent.includes("Invite Member")'),true);
+  assert.equal(await evaluate('document.querySelectorAll(".theme-choice").length'),8);
+  await evaluate(`document.querySelector('.theme-choice[data-theme="winter"]').click()`);
+  await wait('document.body.classList.contains("season-winter")');
+  assert.equal(await evaluate('localStorage.getItem("fccThemeMode")'),'manual');
+  assert.equal(await evaluate('document.querySelector("#original-appearance").media'),'all');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
   await submit({'invite-email':'member@example.com',role:'member'});
   await wait('document.querySelector("output")?.textContent.includes("#invite=")');
   assert.equal(await evaluate('Object.values(localStorage).some(x=>x.includes("a".repeat(64)))'),false);

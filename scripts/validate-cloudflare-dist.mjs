@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { lstat, readFile, readdir } from 'node:fs/promises';
-import { publicConfig } from './build.mjs';
+import { originalAppearance, publicConfig } from './build.mjs';
 
 const assets = [
   'index.html', 'local.html', 'shared.html', 'auth/household-art.css', 'auth/app.mjs', 'auth/config.js',
-  'auth/domains.mjs', 'auth/service.mjs', 'auth/style.css'
+  'auth/domains.mjs', 'auth/appearance.mjs', 'auth/service.mjs', 'auth/style.css'
 ];
 
 async function files(directory) {
@@ -22,8 +22,17 @@ async function files(directory) {
 assert.deepEqual((await files('dist')).sort(), [...assets].sort(), 'dist must contain exactly the active workspace and auth assets');
 const builtConfig = await readFile('dist/auth/config.js','utf8');
 const staging = builtConfig.includes('https://lytlyemzothzsmcbkgwx.supabase.co');
-for (const path of assets.filter(path => !['auth/config.js','auth/household-art.css'].includes(path))) {
-  const [source, output] = await Promise.all([readFile(path === 'local.html' ? 'index.html' : path === 'index.html' && staging ? 'shared.html' : path), readFile(`dist/${path}`)]);
+const index = await readFile('index.html','utf8');
+const appearance = originalAppearance(index,await readFile('shared.html','utf8'));
+const generated = {
+  'local.html':index,
+  'shared.html':appearance.html,
+  'auth/household-art.css':appearance.css,
+  'index.html':staging ? appearance.html : index
+};
+for (const path of assets.filter(path => path !== 'auth/config.js')) {
+  const output = await readFile(`dist/${path}`);
+  const source = Object.hasOwn(generated,path) ? Buffer.from(generated[path]) : await readFile(path);
   assert.ok(output.length > 0, `Empty asset: ${path}`);
   assert.ok(source.equals(output), `Built asset differs from source: ${path}`);
 }

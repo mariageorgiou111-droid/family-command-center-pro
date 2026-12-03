@@ -17,7 +17,7 @@ test('Cloudflare command builds complete assets, validates output and keeps auth
     }
     const config = JSON.parse(await readFile(path.join(directory, 'wrangler.jsonc'), 'utf8'));
     assert.equal(config.assets.directory, './dist');
-    assert.match(run(['build:cloudflare']), /Validated 9 Cloudflare static assets; shared authentication disabled/);
+    assert.match(run(['build:cloudflare']), /Validated 10 Cloudflare static assets; shared authentication disabled/);
     assert.equal(await readFile(path.join(directory, 'dist/auth/config.js'), 'utf8'), 'window.FCC_AUTH_CONFIG = null;\n');
     const original = await readFile(path.join(directory, 'dist/index.html'));
     assert.throws(() => run(['build']), /Command failed/);
@@ -27,7 +27,7 @@ test('Cloudflare command builds complete assets, validates output and keeps auth
     assert.match(run(['build:cloudflare'], { SUPABASE_URL: 'https://test.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' }), /shared authentication configured/);
     assert.match(run(['build:cloudflare'], { SUPABASE_URL: 'https://lytlyemzothzsmcbkgwx.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' }), /shared authentication configured/);
     assert.ok(original.equals(await readFile(path.join(directory, 'dist/local.html'))));
-    assert.ok((await readFile(path.join(directory, 'shared.html'))).equals(await readFile(path.join(directory, 'dist/index.html'))));
+    assert.ok((await readFile(path.join(directory, 'dist/shared.html'))).equals(await readFile(path.join(directory, 'dist/index.html'))));
     await writeFile(path.join(directory, 'dist/.env'), 'must not ship');
     assert.throws(() => run(['check:cloudflare']), /Command failed/);
     await rm(path.join(directory, 'dist/.env'));

@@ -1,5 +1,12 @@
 import { HouseholdService, takeInvitation, routeFor } from './service.mjs';
 import { domains } from './domains.mjs';
+import { appearancePreference, setAppearancePreference } from './appearance.mjs';
+
+const navIcons = ['⌂','▣','✓','⌂','€','🍴','⚙'];
+const themes = [
+  ['spring','🌸','Spring'],['summer','☀️','Summer'],['autumn','🍂','Autumn'],['winter','❄️','Winter'],
+  ['valentine','💘','Valentine’s'],['easter','🐣','Easter'],['halloween','🎃','Halloween'],['christmas','🎄','Christmas']
+];
 
 const root = document.querySelector('#app');
 const status = document.querySelector('#status');
@@ -69,11 +76,15 @@ function panel(title) {
   const section = node('section'); section.append(node('h1', title)); root.append(section);
   return section;
 }
-function removePrivateViews() {
+function removePrivateViews(keepAppearance = false) {
   stopRecordSync?.();
   stopRecordSync = undefined;
   document.querySelectorAll('dialog').forEach(el => el.remove());
   root.replaceChildren();
+  if (!keepAppearance) {
+    document.body.classList.remove('original-household', ...themes.map(([id]) => themeClass(id)));
+    document.querySelector('#original-appearance').media = 'not all';
+  }
 }
 async function refreshSession(next) {
   const version = ++epoch;
@@ -109,9 +120,9 @@ async function logout() {
 }
 function render() {
   if (!ready) return;
-  removePrivateViews();
   const requested = recovery ? 'reset' : location.hash.slice(1);
   const route = routeFor(requested, session, service.membership);
+  removePrivateViews(route === 'household');
   if (session) {
     const bar = node('div', null, { class: 'toolbar' });
     bar.append(node('p', `Signed in as ${session.user.email}`), button('Sign out', () => run(logout), 'secondary'));
@@ -191,7 +202,7 @@ const dashboardTables = ['household_events','household_tasks','household_bills',
 
 async function renderHousehold() {
   const version = epoch;
-  const section = node('div',null,{class:'household-workspace'});
+  const section = document.querySelector('#original-shell').content.firstElementChild.cloneNode(true);
   root.append(section);
   const isCurrent = () => version === epoch && section.isConnected;
   let household;
@@ -199,40 +210,50 @@ async function renderHousehold() {
   catch (error) { if (isCurrent()) message(error.message,true); return; }
   if (!isCurrent()) return;
 
-  const title = node('div',null,{class:'household-hero'});
-  const now = new Date();
-  const month = now.getMonth();
-  const day = now.getDate();
-  section.dataset.season = month === 11 && day >= 10 ? 'christmas' :
-    [11,0,1].includes(month) ? 'winter' : [8,9,10].includes(month) ? 'autumn' : 'classic';
-  const hour = now.getHours();
-  title.append(node('h1',hour < 12 ? 'Good morning ♥' : hour < 18 ? 'Good afternoon ♥' : 'Good evening ♥'),
-    node('p',household.name,{class:'household-name'}),
-    node('p',household.currency + ' · ' + formatHouseholdDate(new Date(), household.date_format)));
-  const art = node('div',null,{class:'household-art','aria-hidden':'true'});
-  const house = node('div',null,{class:'household-house'});
-  house.append(node('span',null,{class:'household-door'}));
-  art.append(node('span',null,{class:'household-sun'}),
-    node('span',null,{class:'household-tree first'}),house,node('span',null,{class:'household-tree last'}));
-  title.append(art);
-  const nav = node('nav',null,{'aria-label':'Household navigation',class:'household-nav'});
+  document.querySelector('#original-appearance').media = 'all';
+  document.body.classList.add('original-household');
+  const nav = section.querySelector('nav');
+  nav.setAttribute('aria-label','Household navigation');
   const page = Object.keys(householdPages).find(name => pageRoute(name) === location.hash.slice(1)) || 'Dashboard';
-  for (const name of Object.keys(householdPages)) {
-    const entry = link(name,pageRoute(name));
-    if (name === page) entry.setAttribute('aria-current','page');
+  Object.keys(householdPages).forEach((name,index) => {
+    const entry = button(navIcons[index] + ' ' + name, () => { location.hash = pageRoute(name); });
+    if (name === page) {
+      entry.classList.add('active');
+      entry.setAttribute('aria-current','page');
+    }
     nav.append(entry);
-  }
-  section.append(title,nav);
-  const content = node('div',null,{class:'household-content'});
-  section.append(content);
+  });
+  const content = section.querySelector('.household-content');
+  const toolbar = root.querySelector(':scope > .toolbar');
+  toolbar?.remove();
+  const updateAppearance = () => {
+    if (!isCurrent()) return;
+    applyAppearance();
+    const now = new Date();
+    const hour = now.getHours();
+    const night = hour < 5 || hour >= 18;
+    const greeting = hour >= 5 && hour < 12 ? 'Good morning' : night ? 'Good evening' : 'Good afternoon';
+    const name = appearancePreference('fccUserName');
+    section.querySelector('#timeGreeting').textContent = greeting + (name ? ', ' + name : '') + ' ♥';
+    section.querySelector('#timeSky').textContent = night ? '☾' : '';
+    section.querySelector('#timeSky').classList.toggle('household-night',night);
+    section.querySelector('#homeName').textContent = household.name;
+    section.querySelector('#dashboardCurrency').textContent = household.currency;
+    section.querySelector('#dashboardDate').textContent = formatHouseholdDate(now,household.date_format);
+  };
+  updateAppearance();
+  const appearanceTimer = setInterval(updateAppearance,60000);
+  stopRecordSync = () => clearInterval(appearanceTimer);
 
   if (page === 'Settings') {
-    const settings = node('section');
+    const settings = node('div',null,{class:'section',id:'settings'});
     settings.append(node('h2','Manage Household'),
       node('p',household.name + ' · ' + service.membership.role),
       node('p','Currency: ' + household.currency),
       node('p','Date format: ' + formatHouseholdDate(new Date(),household.date_format)));
     if (['owner','admin'].includes(service.membership.role)) renderInvitations(settings);
+    settings.append(appearanceSettings(updateAppearance));
+    if (toolbar) settings.append(toolbar);
     const local = node('a','Open local workspace',{href:'local.html'});
     settings.append(local,node('p','Local records stay on this device. They are never imported automatically.'));
     content.append(settings);
@@ -247,7 +268,7 @@ async function renderHousehold() {
     domain = group.filter(label => label !== 'Reports').map(label => domains.find(item => item.label === label))
       .find(item => item.table === selectedDomain.table) || domains.find(item => item.label === group[0]);
     selectedDomain = domain;
-    const panel = node('section');
+    const panel = node('div',null,{class:'section'});
     panel.append(node('h2',page));
     const selector = node('select',null,{'aria-label':'Shared collection'});
     group.forEach(label => {
@@ -309,6 +330,7 @@ async function renderHousehold() {
   document.addEventListener('visibilitychange',sync);
   stopRecordSync = () => {
     clearInterval(timer);
+    clearInterval(appearanceTimer);
     document.removeEventListener('visibilitychange',sync);
   };
   await loadRecords();
@@ -353,17 +375,12 @@ function renderDashboard(parent, rows, household) {
   const net = list => total(list.filter(item => item.transaction_type === 'Income'),'amount') -
     total(list.filter(item => item.transaction_type === 'Expense'),'amount');
   const income = total(monthly.filter(item => item.transaction_type === 'Income'),'amount');
-  const cards = node('div',null,{class:'dashboard-grid'});
-  for (const [label,value] of [
-    ['Open tasks',openTasks.length],['Bills due',money.format(total(unpaid,'amount'))],
-    ['Balance',money.format(net(rows.household_transactions))],['Savings rate',income ? (100 * net(monthly) / income).toFixed(1) + '%' : '0.0%']
-  ]) {
-    const card = node('div',null,{class:'dashboard-card'});
-    card.append(node('span',label),node('strong',value));
-    cards.append(card);
-  }
-  parent.append(cards);
-  const summary = node('div',null,{class:'dashboard-grid dashboard-summary'});
+  const dashboard = document.querySelector('#original-dashboard').content.firstElementChild.cloneNode(true);
+  for (const [id,value] of [
+    ['taskCount',openTasks.length],['billTotal',money.format(total(unpaid,'amount'))],
+    ['balance',money.format(net(rows.household_transactions))],['savingRate',income ? (100 * net(monthly) / income).toFixed(1) + '%' : '0.0%']
+  ]) dashboard.querySelector('#' + id).textContent = value;
+  parent.append(dashboard);
   const dates = (list,key) => list.filter(item => item[key] && item[key] <= weekEnd)
     .sort((a,b) => a[key].localeCompare(b[key]));
   const spent = new Map();
@@ -371,26 +388,82 @@ function renderDashboard(parent, rows, household) {
     spent.set(row.category,(spent.get(row.category) || 0) + Number(row.amount));
   }
   for (const [heading,lines] of [
-    ['This Week',dates(rows.household_events.filter(item => item.event_date >= today),'event_date')
+    ['week',dates(rows.household_events.filter(item => item.event_date >= today),'event_date')
       .map(item => item.event_date + ' · ' + item.title)],
-    ["Don't Forget",[
+    ['reminders',[
       ...dates(openTasks,'due_date').map(item => item.title),
       ...dates(unpaid,'due_date').map(item => item.name),
       ...dates(rows.home_care_items.filter(item => item.status !== 'Done'),'due_date').map(item => item.title),
       ...dates(rows.inventory_items.filter(item => item.warranty_until >= today),'warranty_until').map(item => item.name)
     ]],
-    ['Budget Snapshot',rows.household_budgets.map(item => item.category + ' · ' +
+    ['budget',rows.household_budgets.map(item => item.category + ' · ' +
       money.format(spent.get(item.category) || 0) + ' / ' + money.format(item.amount))],
-    ['Meals Today',rows.household_meals.filter(item => item.day_of_week === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][now.getDay()])
+    ['mealPreview',rows.household_meals.filter(item => item.day_of_week === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][now.getDay()])
       .map(item => item.meal_type + ' · ' + item.meal_name)]
   ]) {
-    const card = node('section');
-    card.append(node('h2',heading));
-    for (const line of lines.slice(0,8)) card.append(node('p',line));
-    if (!lines.length) card.append(node('p','Nothing scheduled.'));
-    summary.append(card);
+    const card = dashboard.querySelector('#' + heading);
+    for (const line of lines.slice(0,8)) card.append(node('p',line,{class:'row'}));
+    if (!lines.length) card.append(node('p','Nothing scheduled.',{class:'note'}));
   }
-  parent.append(summary);
+}
+
+function autoTheme(date = new Date()) {
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  if (month === 2 && day >= 7 && day <= 16) return 'valentine';
+  if ((month === 3 && day >= 20) || month === 4) return 'easter';
+  if (month === 10 && day >= 20) return 'halloween';
+  if (month === 12) return 'christmas';
+  if ([3,4,5].includes(month)) return 'spring';
+  if ([6,7,8].includes(month)) return 'summer';
+  if ([9,10,11].includes(month)) return 'autumn';
+  return 'winter';
+}
+
+function themeClass(id) {
+  return (['spring','summer','autumn','winter'].includes(id) ? 'season-' : 'special-') + id;
+}
+function applyAppearance() {
+  const chosen = appearancePreference('fccSeasonTheme');
+  const active = appearancePreference('fccThemeMode') === 'manual' && themes.some(([id]) => id === chosen) ? chosen : autoTheme();
+  for (const [id] of themes) document.body.classList.toggle(themeClass(id),id === active);
+  return active;
+}
+function appearanceSettings(update) {
+  const settings = node('div');
+  settings.append(node('h3','🎨 Theme'));
+  const name = field(settings,'display-name','Your name','text',false,appearancePreference('fccUserName'));
+  name.maxLength = 80;
+  name.addEventListener('change',() => { setAppearancePreference('fccUserName',name.value.trim()); update(); });
+  const mode = field(settings,'theme-mode','Theme mode',[]);
+  mode.append(node('option','✨ Automatic — Follow the season',{value:'auto'}),
+    node('option','🎨 Manual selection',{value:'manual'}));
+  const gallery = node('div',null,{class:'theme-gallery'});
+  const renderChoices = () => {
+    mode.value = appearancePreference('fccThemeMode') === 'manual' ? 'manual' : 'auto';
+    const active = applyAppearance();
+    gallery.replaceChildren(...themes.map(([id,icon,label]) => {
+      const choice = button(label,() => {
+        setAppearancePreference('fccThemeMode','manual');
+        setAppearancePreference('fccSeasonTheme',id);
+        update();
+        renderChoices();
+      },'theme-choice' + (id === active ? ' active' : ''));
+      choice.dataset.theme = id;
+      choice.setAttribute('aria-pressed',String(id === active));
+      choice.prepend(node('span',icon));
+      return choice;
+    }));
+  };
+  mode.addEventListener('change',() => {
+    if (mode.value === 'manual' && !appearancePreference('fccSeasonTheme')) setAppearancePreference('fccSeasonTheme',autoTheme());
+    setAppearancePreference('fccThemeMode',mode.value);
+    update();
+    renderChoices();
+  });
+  settings.append(gallery);
+  renderChoices();
+  return settings;
 }
 
 function modal(title) {
