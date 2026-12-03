@@ -103,6 +103,7 @@ try {
       await wait(`document.querySelector('#nav [aria-current=page]')?.textContent.slice(2).toLowerCase().replaceAll(' ','-').endsWith(${JSON.stringify(page)})`);
       assert.equal(await evaluate(`document.documentElement.scrollWidth <= ${width}`),true,`${page} overflows at ${width}px`);
     }
+    await wait('document.querySelector("#original-appearance").media === "all" && getComputedStyle(document.querySelector(".original-household .app")).display === "grid"');
     const logoLayout = await evaluate(`(() => {
       const art = document.querySelector('aside > .home-art');
       const brand = document.querySelector('aside > .brand');
