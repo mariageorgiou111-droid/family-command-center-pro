@@ -1,4 +1,4 @@
-import { mkdir, rm, copyFile, cp, writeFile } from 'node:fs/promises';
+import { mkdir, rm, copyFile, cp, readFile, writeFile } from 'node:fs/promises';
 
 export function publicConfig(env) {
   const url = env.SUPABASE_URL;
@@ -27,6 +27,21 @@ export async function build(env = process.env, { allowUnconfigured = false } = {
   // Historical HTML snapshots, SQL, tests and environment files are excluded.
   await Promise.all(['index.html', 'shared.html'].map(file => copyFile(file, `dist/${file}`)));
   await cp('auth', 'dist/auth', { recursive: true });
+  const localWorkspace = await readFile('index.html','utf8');
+  const artwork = {
+    classic: localWorkspace.match(/background:#e9dfcf url\("(data:image\/[^"]+)"/)?.[1],
+    autumn: localWorkspace.match(/body\.season-autumn::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1],
+    winter: localWorkspace.match(/body\.season-winter::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1],
+    christmas: localWorkspace.match(/body\.special-christmas::before\{[^\n]*?url\(["']?(data:image\/[^"'\s)]+)/)?.[1]
+  };
+  if (Object.values(artwork).some(image => !image)) throw new Error('Missing original dashboard artwork.');
+  await writeFile('dist/auth/household-art.css',Object.entries(artwork)
+    .map(([theme,image]) => `body:has([data-season="${theme}"]){--household-background:url("${image}")}\n`).join(''));
+  await copyFile('index.html','dist/local.html');
+  if (config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co') {
+    // The staging entry opens the shared workspace. The original workspace remains on the same origin.
+    await copyFile('shared.html','dist/index.html');
+  }
   await writeFile('dist/auth/config.js', `window.FCC_AUTH_CONFIG = ${JSON.stringify(config).replaceAll('<', '\\u003c')};\n`);
   if (!config) console.log('Built static workspaces with shared authentication disabled: public Supabase configuration is absent.');
 }

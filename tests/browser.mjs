@@ -65,7 +65,12 @@ try {
   await evaluate('location.hash="household"');
   await wait('document.querySelector("h1")?.textContent.includes("Set up")');
   await submit({household:'Our household',currency:'EUR',date:'eu'});
+  await wait('document.querySelector(".household-name")?.textContent === "Our household"');
+  await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await wait('document.documentElement.scrollWidth <= 390');
+  await evaluate(`document.querySelector('.household-nav a[href="#settings"]').click()`);
   await wait('document.querySelector("#app").textContent.includes("Our household · owner")');
+  assert.equal(await evaluate('document.querySelector("#app").textContent.includes("Invite Member")'),true);
   await submit({'invite-email':'member@example.com',role:'member'});
   await wait('document.querySelector("output")?.textContent.includes("#invite=")');
   assert.equal(await evaluate('Object.values(localStorage).some(x=>x.includes("a".repeat(64)))'),false);

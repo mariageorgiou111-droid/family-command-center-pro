@@ -3,7 +3,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises';
 import { publicConfig } from './build.mjs';
 
 const assets = [
-  'index.html', 'shared.html', 'auth/app.mjs', 'auth/config.js',
+  'index.html', 'local.html', 'shared.html', 'auth/household-art.css', 'auth/app.mjs', 'auth/config.js',
   'auth/domains.mjs', 'auth/service.mjs', 'auth/style.css'
 ];
 
@@ -20,8 +20,10 @@ async function files(directory) {
 }
 
 assert.deepEqual((await files('dist')).sort(), [...assets].sort(), 'dist must contain exactly the active workspace and auth assets');
-for (const path of assets.filter(path => path !== 'auth/config.js')) {
-  const [source, output] = await Promise.all([readFile(path), readFile(`dist/${path}`)]);
+const builtConfig = await readFile('dist/auth/config.js','utf8');
+const staging = builtConfig.includes('https://lytlyemzothzsmcbkgwx.supabase.co');
+for (const path of assets.filter(path => !['auth/config.js','auth/household-art.css'].includes(path))) {
+  const [source, output] = await Promise.all([readFile(path === 'local.html' ? 'index.html' : path === 'index.html' && staging ? 'shared.html' : path), readFile(`dist/${path}`)]);
   assert.ok(output.length > 0, `Empty asset: ${path}`);
   assert.ok(source.equals(output), `Built asset differs from source: ${path}`);
 }

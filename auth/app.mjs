@@ -5,7 +5,7 @@ const root = document.querySelector('#app');
 const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
-let selectedDomain = domains[0], recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
+let selectedDomain = domains[0], showReports = false, reportPeriod = 'Month', recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
 let ready = false, busy = false, stopRecordSync;
 const recordSyncInterval = 5000;
 
@@ -133,7 +133,7 @@ function renderAuth(route) {
   const confirmation = ['signup','reset'].includes(route) ? field(form,'confirm','Confirm password','password') : null;
   formAction(form,titles[route], async () => {
     if (confirmation && confirmation.value !== password.value) throw new Error('Passwords do not match.');
-    const redirect = new URL(location.pathname, location.origin).href;
+    const redirect = new URL(location.pathname === '/' ? '/shared' : location.pathname, location.origin).href;
     let result;
     if (route === 'login') result = await client.auth.signInWithPassword({ email:email.value.trim(), password:password.value });
     if (route === 'signup') result = await client.auth.signUp({ email:email.value.trim(), password:password.value,
@@ -177,69 +177,222 @@ function renderOnboarding() {
   });
   section.append(create,join);
 }
+const householdPages = {
+  Dashboard: [],
+  Calendar: ['Calendar'],
+  Tasks: ['Tasks'],
+  'Home Care': ['Cleaning','Home care','Service history','Inventory'],
+  Finance: ['Transactions','Bills','Budgets','Savings goals','Reports'],
+  Meals: ['Meals','Groceries'],
+  Settings: []
+};
+const dashboardTables = ['household_events','household_tasks','household_bills','household_transactions',
+  'household_budgets','household_meals','home_care_items','inventory_items'];
+
 async function renderHousehold() {
   const version = epoch;
-  const section = panel('Shared household');
-  const info = node('p','Loading household…'); section.append(info);
-  const selector = node('select',null,{'aria-label':'Shared collection'});
-  domains.forEach(domain => selector.append(node('option',domain.label,{value:domain.table})));
-  selector.value = selectedDomain.table;
-  const toolbar = node('div',null,{class:'toolbar'});
-  toolbar.append(selector,button('Refresh',()=>run(()=>refreshSession(session)),'secondary'),button('Add record',()=>openEditor(selectedDomain)));
-  section.append(toolbar,node('small','These records are stored in Supabase and shared with household members. Changes from other members appear automatically while this page is visible. Up to 500 records per collection are shown.'));
-  const records = node('div'); section.append(records);
-  let request = 0, renderedRows, pendingRead = false;
-  async function loadRecords(background = false) {
-    const domain = selectedDomain;
-    const currentRequest = ++request;
-    const isCurrent = () => currentRequest === request && version === epoch && records.isConnected;
+  const section = node('div',null,{class:'household-workspace'});
+  root.append(section);
+  const isCurrent = () => version === epoch && section.isConnected;
+  let household;
+  try { household = await service.household(); }
+  catch (error) { if (isCurrent()) message(error.message,true); return; }
+  if (!isCurrent()) return;
+
+  const title = node('div',null,{class:'household-hero'});
+  const now = new Date();
+  const month = now.getMonth();
+  const day = now.getDate();
+  section.dataset.season = month === 11 && day >= 10 ? 'christmas' :
+    [11,0,1].includes(month) ? 'winter' : [8,9,10].includes(month) ? 'autumn' : 'classic';
+  const hour = now.getHours();
+  title.append(node('h1',hour < 12 ? 'Good morning ♥' : hour < 18 ? 'Good afternoon ♥' : 'Good evening ♥'),
+    node('p',household.name,{class:'household-name'}),
+    node('p',household.currency + ' · ' + formatHouseholdDate(new Date(), household.date_format)));
+  const art = node('div',null,{class:'household-art','aria-hidden':'true'});
+  const house = node('div',null,{class:'household-house'});
+  house.append(node('span',null,{class:'household-door'}));
+  art.append(node('span',null,{class:'household-sun'}),
+    node('span',null,{class:'household-tree first'}),house,node('span',null,{class:'household-tree last'}));
+  title.append(art);
+  const nav = node('nav',null,{'aria-label':'Household navigation',class:'household-nav'});
+  const page = Object.keys(householdPages).find(name => pageRoute(name) === location.hash.slice(1)) || 'Dashboard';
+  for (const name of Object.keys(householdPages)) {
+    const entry = link(name,pageRoute(name));
+    if (name === page) entry.setAttribute('aria-current','page');
+    nav.append(entry);
+  }
+  section.append(title,nav);
+  const content = node('div',null,{class:'household-content'});
+  section.append(content);
+
+  if (page === 'Settings') {
+    const settings = node('section');
+    settings.append(node('h2','Manage Household'),
+      node('p',household.name + ' · ' + service.membership.role),
+      node('p','Currency: ' + household.currency),
+      node('p','Date format: ' + formatHouseholdDate(new Date(),household.date_format)));
+    if (['owner','admin'].includes(service.membership.role)) renderInvitations(settings);
+    const local = node('a','Open local workspace',{href:'local.html'});
+    settings.append(local,node('p','Local records stay on this device. They are never imported automatically.'));
+    content.append(settings);
+    return;
+  }
+
+  const records = node('div');
+  let domain;
+  if (page !== 'Dashboard') {
+    const group = householdPages[page];
+    const reporting = page === 'Finance' && showReports;
+    domain = group.filter(label => label !== 'Reports').map(label => domains.find(item => item.label === label))
+      .find(item => item.table === selectedDomain.table) || domains.find(item => item.label === group[0]);
+    selectedDomain = domain;
+    const panel = node('section');
+    panel.append(node('h2',page));
+    const selector = node('select',null,{'aria-label':'Shared collection'});
+    group.forEach(label => {
+      const item = domains.find(candidate => candidate.label === label);
+      selector.append(node('option',label,{value:item?.table || 'reports'}));
+    });
+    selector.value = reporting ? 'reports' : domain.table;
+    selector.addEventListener('change',() => {
+      showReports = selector.value === 'reports';
+      if (!showReports) selectedDomain = domains.find(item => item.table === selector.value);
+      render();
+    });
+    const toolbar = node('div',null,{class:'toolbar'});
+    toolbar.append(selector);
+    if (reporting) {
+      const periodForm = node('div');
+      const period = field(periodForm,'report-period','Report period',['Month','Year'],true,reportPeriod);
+      period.addEventListener('change',() => { reportPeriod = period.value; render(); });
+      toolbar.append(periodForm);
+    } else toolbar.append(button('Add record',()=>openEditor(domain)));
+    panel.append(toolbar,records);
+    content.append(panel);
+  } else content.append(records);
+
+  let renderedRows, pendingRead = false;
+  async function loadRecords() {
     pendingRead = true;
-    if (!background) {
-      renderedRows = undefined;
-      records.replaceChildren(node('p','Loading records…'));
-    }
     try {
-      const rows = await service.read(domain);
+      const reporting = page === 'Finance' && showReports;
+      const rows = reporting ? await service.read(domains.find(item => item.table === 'household_transactions')) :
+        domain ? await service.read(domain) : Object.fromEntries(await Promise.all(
+        dashboardTables.map(async table => [table,await service.read(domains.find(item => item.table === table))])
+      ));
       if (!isCurrent()) return;
       const snapshot = JSON.stringify(rows);
       if (snapshot === renderedRows) return;
       renderedRows = snapshot;
       records.replaceChildren();
-      if (!rows.length) records.append(node('p','No shared records yet. Your local records remain in your local workspace.'));
+      if (reporting) { renderFinanceReport(records,rows,household); return; }
+      if (!domain) { renderDashboard(records,rows,household); return; }
+      if (!rows.length) records.append(node('p','No shared records yet.'));
       rows.forEach(row => {
         const card = node('article',null,{class:'record'});
         card.append(node('pre',domain.fields.map(([key,label])=>`${label}: ${row[key] ?? '—'}`).join('\n')));
         card.append(button('Edit',()=>openEditor(domain,row)),button('Delete',()=>confirmDelete(domain,row),'danger'));
         records.append(card);
       });
-    } catch (error) {
+    } catch {
       if (!isCurrent()) return;
       renderedRows = undefined;
       records.replaceChildren(node('p','Unable to load shared records. Retrying automatically…'));
-      if (!background) message(error.message,true);
-    } finally {
-      if (isCurrent()) pendingRead = false;
-    }
+    } finally { pendingRead = false; }
   }
-  selector.addEventListener('change',()=> { selectedDomain = domains.find(d=>d.table === selector.value); loadRecords(); });
-  try {
-    const household = await service.household();
-    if (version !== epoch || !section.isConnected) return;
-    info.textContent = `${household.name} · ${service.membership.role} · ${household.currency}`;
-    await loadRecords();
-    if (version !== epoch || !section.isConnected) return;
-    if (['owner','admin'].includes(service.membership?.role)) renderInvitations(section);
-    const sync = () => {
-      if (!document.hidden && !busy && !pendingRead) loadRecords(true);
-    };
-    const timer = setInterval(sync, recordSyncInterval);
-    document.addEventListener('visibilitychange', sync);
-    stopRecordSync = () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', sync);
-    };
-  } catch (error) { if (version === epoch) message(error.message,true); }
+  records.append(node('p','Loading shared records…'));
+  const sync = () => {
+    if (!document.hidden && !busy && !pendingRead) loadRecords();
+  };
+  const timer = setInterval(sync,recordSyncInterval);
+  document.addEventListener('visibilitychange',sync);
+  stopRecordSync = () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange',sync);
+  };
+  await loadRecords();
 }
+
+function pageRoute(name) { return name.toLowerCase().replaceAll(' ','-'); }
+
+function formatHouseholdDate(date, format) {
+  const parts = [date.getFullYear(),date.getMonth() + 1,date.getDate()].map(value => String(value).padStart(2,'0'));
+  if (format === 'iso') return parts.join('-');
+  if (format === 'us') return [parts[1],parts[2],parts[0]].join('/');
+  return parts.reverse().join('/');
+}
+
+function renderFinanceReport(parent, rows, household) {
+  const today = formatHouseholdDate(new Date(),'iso');
+  const prefix = today.slice(0,reportPeriod === 'Month' ? 7 : 4);
+  const transactions = rows.filter(row => row.transaction_date?.startsWith(prefix));
+  const totals = { Income: 0, Expense: 0 };
+  for (const row of transactions) {
+    if (Object.hasOwn(totals,row.transaction_type)) totals[row.transaction_type] += Number(row.amount);
+  }
+  const money = new Intl.NumberFormat(undefined,{style:'currency',currency:household.currency});
+  parent.append(node('h3',prefix),node('p','Income: ' + money.format(totals.Income)),
+    node('p','Expenses: ' + money.format(totals.Expense)),
+    node('p','Balance: ' + money.format(totals.Income - totals.Expense)),
+    node('p','Transactions: ' + transactions.length));
+  parent.append(button('Print report',()=>window.print(),'secondary'));
+}
+
+function renderDashboard(parent, rows, household) {
+  const money = new Intl.NumberFormat(undefined,{style:'currency',currency:household.currency});
+  const now = new Date();
+  const today = formatHouseholdDate(now,'iso');
+  const end = new Date(now);
+  end.setDate(now.getDate() + 7);
+  const weekEnd = formatHouseholdDate(end,'iso');
+  const openTasks = rows.household_tasks.filter(item => !item.is_done);
+  const unpaid = rows.household_bills.filter(item => !item.is_paid);
+  const total = (list,key) => list.reduce((sum,item) => sum + Number(item[key] || 0),0);
+  const monthly = rows.household_transactions.filter(item => item.transaction_date >= today.slice(0,7) + '-01' && item.transaction_date <= today);
+  const net = list => total(list.filter(item => item.transaction_type === 'Income'),'amount') -
+    total(list.filter(item => item.transaction_type === 'Expense'),'amount');
+  const income = total(monthly.filter(item => item.transaction_type === 'Income'),'amount');
+  const cards = node('div',null,{class:'dashboard-grid'});
+  for (const [label,value] of [
+    ['Open tasks',openTasks.length],['Bills due',money.format(total(unpaid,'amount'))],
+    ['Balance',money.format(net(rows.household_transactions))],['Savings rate',income ? (100 * net(monthly) / income).toFixed(1) + '%' : '0.0%']
+  ]) {
+    const card = node('div',null,{class:'dashboard-card'});
+    card.append(node('span',label),node('strong',value));
+    cards.append(card);
+  }
+  parent.append(cards);
+  const summary = node('div',null,{class:'dashboard-grid dashboard-summary'});
+  const dates = (list,key) => list.filter(item => item[key] && item[key] <= weekEnd)
+    .sort((a,b) => a[key].localeCompare(b[key]));
+  const spent = new Map();
+  for (const row of monthly.filter(item => item.transaction_type === 'Expense')) {
+    spent.set(row.category,(spent.get(row.category) || 0) + Number(row.amount));
+  }
+  for (const [heading,lines] of [
+    ['This Week',dates(rows.household_events.filter(item => item.event_date >= today),'event_date')
+      .map(item => item.event_date + ' · ' + item.title)],
+    ["Don't Forget",[
+      ...dates(openTasks,'due_date').map(item => item.title),
+      ...dates(unpaid,'due_date').map(item => item.name),
+      ...dates(rows.home_care_items.filter(item => item.status !== 'Done'),'due_date').map(item => item.title),
+      ...dates(rows.inventory_items.filter(item => item.warranty_until >= today),'warranty_until').map(item => item.name)
+    ]],
+    ['Budget Snapshot',rows.household_budgets.map(item => item.category + ' · ' +
+      money.format(spent.get(item.category) || 0) + ' / ' + money.format(item.amount))],
+    ['Meals Today',rows.household_meals.filter(item => item.day_of_week === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][now.getDay()])
+      .map(item => item.meal_type + ' · ' + item.meal_name)]
+  ]) {
+    const card = node('section');
+    card.append(node('h2',heading));
+    for (const line of lines.slice(0,8)) card.append(node('p',line));
+    if (!lines.length) card.append(node('p','Nothing scheduled.'));
+    summary.append(card);
+  }
+  parent.append(summary);
+}
+
 function modal(title) {
   const dialog = node('dialog',null,{'aria-label':title});
   dialog.append(node('h2',title)); document.body.append(dialog);
@@ -308,7 +461,7 @@ function confirmDelete(domain,row) {
   }),'danger'),button('Cancel',()=>dialog.close(),'secondary')); dialog.showModal();
 }
 function renderInvitations(parent) {
-  const section = node('section'); section.append(node('h2','Invite a household member'));
+  const section = node('div',null,{class:'household-invitations'}); section.append(node('h3','Invite Member'));
   const form = node('form'), output = node('output'); output.hidden = true;
   const email = field(form,'invite-email','Their email','email');
   const role = field(form,'role','Role',['member','admin']);
@@ -320,6 +473,10 @@ function renderInvitations(parent) {
     const url = new URL(location.pathname,location.origin); url.hash = `invite=${invitation.invitation_token}`;
     output.hidden = false;
     output.replaceChildren(node('p','Copy this link and send it privately to the invited person. No email is sent automatically. The token is only displayed now.'),node('p',url.href),node('small',`Expires: ${new Date(invitation.expires_at).toLocaleString()}`),button('Hide invitation link',()=>{output.replaceChildren();output.hidden=true;},'secondary'));
+    output.append(button('Copy invitation link',async () => {
+      try { await navigator.clipboard.writeText(url.href); message('Invitation link copied.'); }
+      catch { message('Select and copy the displayed invitation link.',true); }
+    }));
     message('Invitation created.');
   });
   const list = node('div');
