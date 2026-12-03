@@ -4,7 +4,7 @@ import { originalAppearance, publicConfig } from './build.mjs';
 
 const assets = [
   'index.html', 'local.html', 'shared.html', 'auth/household-art.css', 'auth/app.mjs', 'auth/config.js',
-  'auth/domains.mjs', 'auth/appearance.mjs', 'auth/service.mjs', 'auth/style.css'
+  'auth/domains.mjs', 'auth/appearance.mjs', 'auth/modules.mjs', 'auth/service.mjs', 'auth/style.css'
 ];
 
 async function files(directory) {

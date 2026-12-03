@@ -1,5 +1,6 @@
 import { HouseholdService, takeInvitation, routeFor } from './service.mjs';
 import { domains } from './domains.mjs';
+import { mountModule } from './modules.mjs';
 import { appearancePreference, setAppearancePreference } from './appearance.mjs';
 
 const navIcons = ['⌂','▣','✓','⌂','€','🍴','⚙'];
@@ -12,7 +13,7 @@ const root = document.querySelector('#app');
 const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
-let selectedDomain = domains[0], showReports = false, reportPeriod = 'Month', recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
+let recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
 let ready = false, busy = false, stopRecordSync;
 const recordSyncInterval = 5000;
 
@@ -251,7 +252,23 @@ async function renderHousehold() {
       node('p',household.name + ' · ' + service.membership.role),
       node('p','Currency: ' + household.currency),
       node('p','Date format: ' + formatHouseholdDate(new Date(),household.date_format)));
-    if (['owner','admin'].includes(service.membership.role)) renderInvitations(settings);
+    if (['owner','admin'].includes(service.membership.role)) {
+      const form = node('form',null,{class:'form fcc-labeled-form'});
+      const name = field(form,'family-name','Family / Home name','text',true,household.name);
+      name.maxLength = 80;
+      const currency = field(form,'currency','Currency','text',true,household.currency);
+      currency.pattern = '[A-Za-z]{3}';
+      const date = field(form,'date-format','Date format',['eu','us','iso'],true,household.date_format);
+      formAction(form,'Save household settings',async () => {
+        await service.updateHousehold(name.value.trim(),currency.value.toUpperCase(),date.value);
+        if (!isCurrent()) return;
+        render();
+        message('Household settings saved.');
+      });
+      settings.append(form);
+      renderInvitations(settings);
+    }
+
     settings.append(appearanceSettings(updateAppearance));
     if (toolbar) settings.append(toolbar);
     const local = node('a','Open local workspace',{href:'local.html'});
@@ -261,68 +278,38 @@ async function renderHousehold() {
   }
 
   const records = node('div');
-  let domain;
-  if (page !== 'Dashboard') {
-    const group = householdPages[page];
-    const reporting = page === 'Finance' && showReports;
-    domain = group.filter(label => label !== 'Reports').map(label => domains.find(item => item.label === label))
-      .find(item => item.table === selectedDomain.table) || domains.find(item => item.label === group[0]);
-    selectedDomain = domain;
-    const panel = node('div',null,{class:'section'});
-    panel.append(node('h2',page));
-    const selector = node('select',null,{'aria-label':'Shared collection'});
-    group.forEach(label => {
-      const item = domains.find(candidate => candidate.label === label);
-      selector.append(node('option',label,{value:item?.table || 'reports'}));
-    });
-    selector.value = reporting ? 'reports' : domain.table;
-    selector.addEventListener('change',() => {
-      showReports = selector.value === 'reports';
-      if (!showReports) selectedDomain = domains.find(item => item.table === selector.value);
-      render();
-    });
-    const toolbar = node('div',null,{class:'toolbar'});
-    toolbar.append(selector);
-    if (reporting) {
-      const periodForm = node('div');
-      const period = field(periodForm,'report-period','Report period',['Month','Year'],true,reportPeriod);
-      period.addEventListener('change',() => { reportPeriod = period.value; render(); });
-      toolbar.append(periodForm);
-    } else toolbar.append(button('Add record',()=>openEditor(domain)));
-    panel.append(toolbar,records);
-    content.append(panel);
-  } else content.append(records);
+  const module = page === 'Dashboard' ? null : mountModule(page,content, {
+    service, household, isCurrent, node, button, field, run, message,
+    confirmDelete: (domain,row) => confirmDelete(domain,row,loadRecords)
+  },loadRecords);
+  if (!module) content.append(records);
 
-  let renderedRows, pendingRead = false;
+  let renderedRows, pendingRead = false, requestVersion = 0;
   async function loadRecords() {
+    const request = ++requestVersion;
     pendingRead = true;
     try {
-      const reporting = page === 'Finance' && showReports;
-      const rows = reporting ? await service.read(domains.find(item => item.table === 'household_transactions')) :
-        domain ? await service.read(domain) : Object.fromEntries(await Promise.all(
-        dashboardTables.map(async table => [table,await service.read(domains.find(item => item.table === table))])
+      const tables = module?.tables || dashboardTables;
+      const rows = Object.fromEntries(await Promise.all(
+        tables.map(async table => [table,await service.read(domains.find(item => item.table === table))])
       ));
-      if (!isCurrent()) return;
+      if (!isCurrent() || request !== requestVersion) return;
       const snapshot = JSON.stringify(rows);
       if (snapshot === renderedRows) return;
       renderedRows = snapshot;
-      records.replaceChildren();
-      if (reporting) { renderFinanceReport(records,rows,household); return; }
-      if (!domain) { renderDashboard(records,rows,household); return; }
-      if (!rows.length) records.append(node('p','No shared records yet.'));
-      rows.forEach(row => {
-        const card = node('article',null,{class:'record'});
-        card.append(node('pre',domain.fields.map(([key,label])=>`${label}: ${row[key] ?? '—'}`).join('\n')));
-        card.append(button('Edit',()=>openEditor(domain,row)),button('Delete',()=>confirmDelete(domain,row),'danger'));
-        records.append(card);
-      });
+      if (module) module.render(rows);
+      else {
+        records.replaceChildren();
+        renderDashboard(records,rows,household);
+      }
     } catch {
-      if (!isCurrent()) return;
+      if (!isCurrent() || request !== requestVersion) return;
       renderedRows = undefined;
-      records.replaceChildren(node('p','Unable to load shared records. Retrying automatically…'));
-    } finally { pendingRead = false; }
+      if (module) module.showError();
+      else records.replaceChildren(node('p','Unable to load shared records. Retrying automatically…'));
+    } finally { if (request === requestVersion) pendingRead = false; }
   }
-  records.append(node('p','Loading shared records…'));
+  if (!module) records.append(node('p','Loading shared records…'));
   const sync = () => {
     if (!document.hidden && !busy && !pendingRead) loadRecords();
   };
@@ -343,22 +330,6 @@ function formatHouseholdDate(date, format) {
   if (format === 'iso') return parts.join('-');
   if (format === 'us') return [parts[1],parts[2],parts[0]].join('/');
   return parts.reverse().join('/');
-}
-
-function renderFinanceReport(parent, rows, household) {
-  const today = formatHouseholdDate(new Date(),'iso');
-  const prefix = today.slice(0,reportPeriod === 'Month' ? 7 : 4);
-  const transactions = rows.filter(row => row.transaction_date?.startsWith(prefix));
-  const totals = { Income: 0, Expense: 0 };
-  for (const row of transactions) {
-    if (Object.hasOwn(totals,row.transaction_type)) totals[row.transaction_type] += Number(row.amount);
-  }
-  const money = new Intl.NumberFormat(undefined,{style:'currency',currency:household.currency});
-  parent.append(node('h3',prefix),node('p','Income: ' + money.format(totals.Income)),
-    node('p','Expenses: ' + money.format(totals.Expense)),
-    node('p','Balance: ' + money.format(totals.Income - totals.Expense)),
-    node('p','Transactions: ' + transactions.length));
-  parent.append(button('Print report',()=>window.print(),'secondary'));
 }
 
 function renderDashboard(parent, rows, household) {
@@ -472,65 +443,13 @@ function modal(title) {
   dialog.addEventListener('close',()=>dialog.remove());
   return dialog;
 }
-function openEditor(domain, original = null) {
-  const dialog = modal(`${original ? 'Edit' : 'Add'} ${domain.label}`);
-  const form = node('form'); dialog.append(form);
-  const inputs = domain.fields.map(([key,label,type,required]) => {
-    let value = original?.[key] ?? (type === 'number' ? 0 : '');
-    if (type === 'datetime-local' && value) value = new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset()*60000).toISOString().slice(0,16);
-    const isHomeCareItem = key === 'home_care_item_id';
-    const input = field(form,key,isHomeCareItem ? 'Home care item' : label,isHomeCareItem ? [] : type,required,value);
-    if (isHomeCareItem) {
-      input.append(node('option','Loading home care items…',{value:''}));
-      input.disabled = true;
-    }
-    if (original && (key === domain.key || key === 'home_care_item_id')) input.disabled = true;
-    return [key,type,input];
-  });
-  formAction(form,'Save shared record',async () => {
-    const version = epoch;
-    const values = Object.fromEntries(inputs.map(([key,type,input]) => [key,
-      type === 'checkbox' ? input.checked : type === 'number' ? Number(input.value) :
-      type === 'datetime-local' ? (input.value ? new Date(input.value).toISOString() : null) :
-      ['date','time'].includes(type) ? input.value || null : input.value.trim()]));
-    await service.write(domain,values,original);
-    if (version !== epoch) return;
-    dialog.close(); render(); message('Shared record saved.');
-  });
-  form.append(button('Cancel',()=>dialog.close(),'secondary')); dialog.showModal();
-  const homeCareItem = inputs.find(([key]) => key === 'home_care_item_id')?.[2];
-  if (homeCareItem) loadHomeCareChoices(dialog, form, homeCareItem, original);
-}
-
-async function loadHomeCareChoices(dialog, form, select, original) {
-  const submit = form.querySelector('button[type="submit"]');
-  submit.disabled = true;
-  const version = epoch;
-  try {
-    const items = await service.homeCareChoices();
-    if (version !== epoch || !dialog.isConnected) return;
-    select.replaceChildren(node('option',items.length ? 'Select a home care item' : 'Add a Home care item first',{value:''}));
-    for (const item of items) {
-      const details = [item.title,item.provider,item.due_date].filter(Boolean).join(' · ');
-      select.append(node('option',details,{value:item.id}));
-    }
-    const originalId = original?.home_care_item_id;
-    if (originalId) select.value = originalId;
-    select.disabled = Boolean(original) || !items.length;
-    submit.disabled = original ? select.value !== originalId : !items.length;
-  } catch {
-    if (version === epoch && dialog.isConnected) {
-      select.options[0].textContent = 'Could not load home care items. Reopen this form to retry.';
-    }
-  }
-}
-function confirmDelete(domain,row) {
+function confirmDelete(domain,row,refresh) {
   const dialog = modal('Delete this shared record?');
   dialog.append(node('p','This removes the record for every household member. Local data is unaffected. Deleting a home care item also removes its shared service history.'));
   dialog.append(button('Delete',()=>run(async()=>{
     const version = epoch; await service.remove(domain,row);
     if (version !== epoch) return;
-    dialog.close(); render(); message('Shared record deleted.');
+    dialog.close(); await refresh(); message('Shared record deleted.');
   }),'danger'),button('Cancel',()=>dialog.close(),'secondary')); dialog.showModal();
 }
 function renderInvitations(parent) {

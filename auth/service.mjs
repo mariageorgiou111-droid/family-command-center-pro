@@ -51,6 +51,13 @@ export class HouseholdService {
     if (error) throw error;
     return data;
   }
+  async updateHousehold(name, currency, dateFormat) {
+    const member = this.requireMember(true);
+    const { data,error } = await this.client.from('households')
+      .update({name,currency,date_format:dateFormat}).eq('id',member.household_id).select('id');
+    if (error) throw error;
+    if (!data?.length) throw new Error('Household settings were not changed.');
+  }
   async read(domain) {
     const member = this.requireMember();
     const { data, error } = await this.client.from(domain.table).select('*')

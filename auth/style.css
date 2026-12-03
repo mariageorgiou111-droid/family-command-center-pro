@@ -9,3 +9,15 @@ body.original-household .household-invitations output { display: block; overflow
 body.original-household .household-invitations output[hidden] { display: none; }
 body.original-household .household-night { background: transparent; color: #526d57; font-size: 31px; font-weight: 700; }
 body.original-household .record { overflow-wrap: anywhere; }
+body.original-household .shared-module-row { gap: .55rem; }
+body.original-household .shared-module-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.shared-row-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
+.shared-week { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap: .75rem; }
+.shared-week .section { margin: 0; }
+.shared-week .shared-module-row { display: block; }
+.shared-calendar-filter,.shared-task-filter { max-width: 17rem; margin-block: .8rem; }
+.original-household .donut:has(canvas) { background: none; }
+.original-household .donut canvas { display: block; width: 100%; height: auto; }
+.shared-finance-bar { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1.2fr) minmax(0,1fr); gap: .3rem .6rem; }
+.shared-finance-bar b { grid-row: span 2; }
+.shared-finance-bar progress { width: 100%; accent-color: #526d57; }

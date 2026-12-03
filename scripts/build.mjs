@@ -28,10 +28,14 @@ export function originalAppearance(source, shared) {
       styles.push(`#${id}{${style}}`);
       return ` id="${id}"`;
     });
+  const modules = source.match(/<div id="calendar".*?(?=<div id="settings")/s)?.[0];
+  if (!modules) throw new Error('Missing original module forms.');
+  const safeModules = modules.replace(/ on[a-z]+="[^"]*"/gi,'').replace(/ style="[^"]*"/gi,'');
   const html = shared.replace('<!-- original-dashboard -->',
     `<template id="original-shell"><div class="app">${sidebar}<main>${safeHero}<div class="household-content"></div></main></div></template>
 ` +
-    `<template id="original-dashboard">${dashboard}</template>`);
+    `<template id="original-dashboard">${dashboard}</template>\n` +
+    `<template id="original-modules">${safeModules}</template>`);
   return { html, css: styles.join('\n') };
 }
 

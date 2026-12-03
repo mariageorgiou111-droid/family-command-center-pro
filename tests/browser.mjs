@@ -50,7 +50,7 @@ try {
   };
   const navigate=async(path)=>{await command('Page.navigate',{url:origin+path});await wait('document.readyState === "complete"');};
   const click=label=>evaluate(`Array.from(document.querySelectorAll('button')).find(x=>x.textContent===${JSON.stringify(label)}).click()`);
-  const submit=values=>evaluate(`(()=>{const form=document.querySelector('form');for(const [key,value] of Object.entries(${JSON.stringify(values)}))form.elements.namedItem(key).value=value;form.requestSubmit();})()`);
+  const submit=values=>evaluate(`(()=>{const entries=Object.entries(${JSON.stringify(values)});const form=Array.from(document.forms).find(item=>entries.every(([key])=>item.elements.namedItem(key)));for(const [key,value] of entries)form.elements.namedItem(key).value=value;form.requestSubmit();})()`);
   await navigate('/blank');
   const sentinel=JSON.stringify({tasks:[{id:'local-one',t:'Keep my data'}],unknownFutureField:'preserve'});
   await evaluate(`localStorage.setItem('fccProDataV7_6_QA',${JSON.stringify(sentinel)});localStorage.setItem('fccFamilyName','Local family');`);
@@ -70,6 +70,16 @@ try {
   await wait('document.querySelector("#homeName")?.textContent === "Our household"');
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await wait('document.documentElement.scrollWidth <= 390');
+  for (const [label,required] of [
+    ['Calendar','#eventDate'],['Tasks','#newTask'],['Home Care','#historyParent'],
+    ['Finance','#annualReportBtn'],['Meals','#mealDay']
+  ]) {
+    await evaluate(`Array.from(document.querySelectorAll('#nav button')).find(button => button.textContent.includes(${JSON.stringify(label)})).click()`);
+    await wait(`Boolean(document.querySelector(${JSON.stringify(required)}))`);
+    assert.equal(await evaluate('document.querySelector("#app").textContent.includes("Add record")'),false);
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
+  }
+  await wait('document.querySelectorAll(".shared-week > div").length === 7');
   await evaluate(`Array.from(document.querySelectorAll('#nav button')).find(button => button.textContent.includes('Settings')).click()`);
   await wait('document.querySelector("#app").textContent.includes("Our household · owner")');
   assert.equal(await evaluate('document.querySelector("#app").textContent.includes("Invite Member")'),true);
