@@ -21,3 +21,29 @@ body.original-household .shared-module-row > span:first-child { min-width: 0; ov
 .shared-finance-bar { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1.2fr) minmax(0,1fr); gap: .3rem .6rem; }
 .shared-finance-bar b { grid-row: span 2; }
 .shared-finance-bar progress { width: 100%; accent-color: #526d57; }
+
+/* Keep the seasonal artwork visible through a stronger glass tint in shared views. */
+body.original-household .app :is(.top,.card,.section) {
+  background-color: rgba(255,252,246,.28) !important;
+}
+
+body.original-household:is(.season-autumn,.special-halloween,.special-christmas) .app :is(.top,.card,.section) {
+  background-color: rgba(30,36,32,.43) !important;
+}
+
+@media (width > 900px) {
+  body.original-household .app aside {
+    background-image: linear-gradient(145deg, rgba(248,244,235,.54), rgba(248,244,235,.42)) !important;
+  }
+  body.original-household aside > .brand {
+    padding-bottom: 4px;
+  }
+  body.original-household aside > .home-art {
+    position: relative;
+    inset: auto;
+    margin-inline: auto;
+    margin-bottom: -24px;
+    transform: scale(.75);
+    transform-origin: center top;
+  }
+}

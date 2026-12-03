@@ -15,7 +15,17 @@ const root = document.querySelector('#app');
 const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
-let recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
+const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
+const callback = new URL(location.href);
+const joinToken = callback.searchParams.get('join');
+let invitedPassword = staging && /^[0-9a-f]{64}$/.test(joinToken || '') &&
+  new URLSearchParams(callback.hash.slice(1)).get('type') === 'invite';
+let recovery = callback.searchParams.get('flow') === 'recovery';
+if (staging && joinToken !== null) {
+  if (/^[0-9a-f]{64}$/.test(joinToken)) pendingToken = joinToken;
+  callback.searchParams.delete('join');
+  history.replaceState(null, '', callback.pathname + callback.search + callback.hash);
+}
 let ready = false, busy = false, stopRecordSync;
 const recordSyncInterval = 5000;
 
@@ -110,7 +120,7 @@ async function logout() {
   // Remove data before waiting for the network; never clear application storage.
   const wasSession = session;
   await refreshSession(null);
-  pendingToken = ''; recovery = false;
+  pendingToken = ''; recovery = false; invitedPassword = false;
   history.replaceState(null, '', location.pathname + '#login');
   const { error } = await client.auth.signOut({ scope: 'local' });
   if (error) {
@@ -122,7 +132,7 @@ async function logout() {
 }
 function render() {
   if (!ready) return;
-  const requested = recovery ? 'reset' : location.hash.slice(1);
+  const requested = recovery || (invitedPassword && session && !service.membership) ? 'reset' : location.hash.slice(1);
   const route = routeFor(requested, session, service.membership);
   removePrivateViews(route === 'household');
   if (session) {
@@ -130,7 +140,8 @@ function render() {
     bar.append(node('p', `Signed in as ${session.user.email}`), button('Sign out', () => run(logout), 'secondary'));
     root.append(bar);
   }
-  if (['login','signup','forgot','reset'].includes(route)) renderAuth(route);
+  if (staging && route === 'signup') renderAuth('login');
+  else if (['login','signup','forgot','reset'].includes(route)) renderAuth(route);
   else if (route === 'onboarding') renderOnboarding();
   else renderHousehold();
 }
@@ -169,6 +180,7 @@ function renderAuth(route) {
     else if (route === 'signup' && !result.data.session) message('Check your email to confirm your account, then sign in. Keep your invitation link to open again after confirmation.');
     else if (route === 'reset') {
       recovery = false;
+      invitedPassword = false;
       history.replaceState(null, '', location.pathname + '#household');
       await refreshSession(session);
       message('Password updated.');
@@ -176,7 +188,10 @@ function renderAuth(route) {
   });
   if (route !== 'reset') {
     const nav = node('nav');
-    nav.append(link('Sign in','login'),link('Create account','signup'),link('Forgot password?','forgot')); section.append(nav);
+    nav.append(link('Sign in','login'));
+    if (!staging) nav.append(link('Create account','signup'));
+    else section.append(node('p','New member? Open the invitation email sent from your household.'));
+    nav.append(link('Forgot password?','forgot')); section.append(nav);
   }
 }
 function renderOnboarding() {
@@ -468,8 +483,19 @@ function renderInvitations(parent) {
   const form = node('form'), output = node('output'); output.hidden = true;
   const email = field(form,'invite-email','Their email','email');
   const role = field(form,'role','Role',['member','admin']);
-  formAction(form,'Create invitation',async()=>{
+  formAction(form,staging && service.membership.role === 'owner' ? 'Send invitation email' : 'Create invitation',async()=>{
     const version = epoch;
+    if (staging && service.membership.role === 'owner') {
+      const { error } = await client.functions.invoke('send-household-invite', {
+        body: { email: email.value.trim(), role: role.value }
+      });
+      if (error) {
+        const details = await error.context?.json?.().catch(() => null);
+        throw new Error(details?.error || 'Could not send the invitation email. Check pending invitations before retrying.');
+      }
+      if (version === epoch) message('Invitation email sent.');
+      return;
+    }
     const data = await service.invite(email.value,role.value);
     if (version !== epoch || !output.isConnected) return;
     const invitation = data[0];

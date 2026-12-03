@@ -11,9 +11,16 @@ const server=createServer(async(req,res)=>{
   try {
     const path=new URL(req.url,'http://localhost').pathname;
     if(path==='/blank'){res.end('<!doctype html><title>Test</title>');return;}
-    let content=path==='/auth/household-art.css' ? Buffer.from(appearance.css) : await readFile(`.${path}`);
-    if(path==='/shared.html') content=Buffer.from(appearance.html.replace(/<script src="https:\/\/cdn[^>]+><\/script>/,'<script src="tests/mock-sdk.js"></script>'));
-    if(path==='/auth/config.js') content=Buffer.from('window.FCC_AUTH_CONFIG={url:"https://test.supabase.co",key:"sb_publishable_test"};');
+    const requestedFile = path === '/auth/staging-test-config.js' ? '/auth/config.js' : path;
+    let content = path === '/auth/household-art.css' ? Buffer.from(appearance.css) : await readFile('.' + requestedFile);
+    if(path==='/shared.html') {
+      let html = appearance.html.replace(/<script src="https:\/\/cdn[^>]+><\/script>/,'<script src="tests/mock-sdk.js"></script>');
+      if (new URL(req.url,'http://localhost').searchParams.has('staging-test')) html = html.replace('auth/config.js','auth/staging-test-config.js');
+      content = Buffer.from(html);
+    }
+    if(path==='/auth/staging-test-config.js') {
+      content=Buffer.from('window.FCC_AUTH_CONFIG={url:"https://lytlyemzothzsmcbkgwx.supabase.co",key:"sb_publishable_test"};');
+    } else if(path==='/auth/config.js') content=Buffer.from('window.FCC_AUTH_CONFIG={url:"https://test.supabase.co",key:"sb_publishable_test"};');
     res.setHeader('Content-Type',path.endsWith('.mjs')||path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
     res.end(content);
   }catch{res.statusCode=404;res.end();}
@@ -89,6 +96,24 @@ try {
   assert.equal(await evaluate('localStorage.getItem("fccThemeMode")'),'manual');
   assert.equal(await evaluate('document.querySelector("#original-appearance").media'),'all');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
+  for (const [width,height] of [[1920,1080],[1366,768],[1024,768],[768,1024],[390,844],[320,720]]) {
+    await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width < 900});
+    for (const page of ['dashboard','calendar','tasks','home-care','finance','meals','settings']) {
+      await evaluate(`location.hash=${JSON.stringify(page)}`);
+      await wait(`document.querySelector('#nav [aria-current=page]')?.textContent.slice(2).toLowerCase().replaceAll(' ','-').endsWith(${JSON.stringify(page)})`);
+      assert.equal(await evaluate(`document.documentElement.scrollWidth <= ${width}`),true,`${page} overflows at ${width}px`);
+    }
+    const logoLayout = await evaluate(`(() => {
+      const art = document.querySelector('aside > .home-art');
+      const brand = document.querySelector('aside > .brand');
+      const nav = document.querySelector('aside > nav');
+      const illustration = art.getBoundingClientRect();
+      return getComputedStyle(art).display === 'none' ||
+        (brand.getBoundingClientRect().bottom <= illustration.top &&
+         illustration.bottom <= nav.getBoundingClientRect().top + 1);
+    })()`);
+    assert.equal(logoLayout,true,`Sidebar logo overlaps content at ${width}px`);
+  }
   await submit({'invite-email':'member@example.com',role:'member'});
   await wait('document.querySelector("output")?.textContent.includes("#invite=")');
   assert.equal(await evaluate('Object.values(localStorage).some(x=>x.includes("a".repeat(64)))'),false);
@@ -135,6 +160,27 @@ try {
   await wait('document.querySelector("h1")?.textContent === "Sign in"');
   assert.equal(await evaluate('localStorage.getItem("fccProDataV7_6_QA")'),sentinel);
   assert.equal(await evaluate('localStorage.getItem("fccFamilyName")'),'Local family');
+  await evaluate('localStorage.removeItem("fcc-supabase-auth-v1")');
+  await navigate('/shared.html?staging-test#signup');
+  await wait('document.querySelector("h1")?.textContent === "Sign in"');
+  assert.equal(await evaluate("Array.from(document.links).some(link=>link.hash==='#signup')"),false);
+  await submit({email:'owner@example.com',password:'password123'});
+  await wait('document.querySelector("h1")?.textContent.includes("Set up")');
+  await submit({household:'Our household',currency:'EUR',date:'eu'});
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+  await evaluate('location.hash="settings"');
+  await wait('document.body.innerText.includes("Send invitation email")');
+  await submit({'invite-email':'invitee@example.com',role:'member'});
+  await wait('document.querySelector("#status").textContent === "Invitation email sent."');
+  assert.equal(await evaluate('mockState.calls.some(call=>call[0]==="send-household-invite")'),true);
+  await click('Sign out');
+  await navigate('/shared.html?staging-test&join='+'c'.repeat(64)+'#type=invite');
+  await wait('document.querySelector("h1")?.textContent === "Choose a new password"');
+  assert.equal(await evaluate('location.search.includes("join")'),false);
+  await submit({password:'newpassword123',confirm:'newpassword123'});
+  await wait('document.querySelector("form input[name=invitation]")?.value === "c".repeat(64)');
+  await evaluate('document.querySelector("input[name=invitation]").form.requestSubmit()');
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
   console.log('PASS: Chromium auth forms, protected routes, onboarding, invite display/revocation, recovery, logout, reload persistence, auth-event clearing and local data preservation. SDK mocked; no live RLS claim.');
 } finally {
   socket?.close();chrome.kill('SIGTERM');server.close();

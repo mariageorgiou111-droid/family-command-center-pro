@@ -30,15 +30,26 @@
       async updateUser(){state.calls.push(['reset']);return {};},
       async signOut(){localStorage.removeItem(store);state.member=null;emit('SIGNED_OUT',null);return {};}
     },
+    functions: { async invoke(name, {body}) { state.calls.push([name,body]); return {}; } },
     from:query,
     async rpc(name,args){
       state.calls.push([name,args]);
       if(name==='create_household') {state.member={household_id:'home-a',user_id:'user-a',role:'owner'};return {data:{id:'home-a'}};}
       if(name==='create_household_invitation') return {data:[{invitation_id:'invite-a',invitation_token:'a'.repeat(64),expires_at:'2030-01-01T00:00:00Z'}]};
+      if(name==='accept_household_invitation' && session()?.user.email === 'invitee@example.com' &&
+          args.p_invitation_token === 'c'.repeat(64)) {
+        state.member={household_id:'home-a',user_id:'user-b',role:'member'};
+        return {data:true};
+      }
       if(name==='accept_household_invitation') return {error:{message:'Invitation was issued to a different email address'}};
       if(name==='list_household_invitations') return {data:[{invitation_id:'invite-a',invited_email:'member@example.com',role:'member',status:'pending',expires_at:'2030-01-01T00:00:00Z'}]};
       return {data:true};
     }
   };
-  window.supabase={createClient(_url,_key,options){state.options=options;return client;}};
+  window.supabase={createClient(_url,_key,options){state.options=options;
+    if (new URLSearchParams(location.hash.slice(1)).get('type') === 'invite') {
+      localStorage.setItem(store,JSON.stringify({user:{id:'user-b',email:'invitee@example.com'}}));
+      history.replaceState(null,'',location.pathname+location.search);
+    }
+    return client;}};
 })();
