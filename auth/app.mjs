@@ -6,7 +6,8 @@ const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
 let selectedDomain = domains[0], recovery = new URLSearchParams(location.search).get('flow') === 'recovery';
-let ready = false, busy = false;
+let ready = false, busy = false, stopRecordSync;
+const recordSyncInterval = 5000;
 
 function node(tag, text, attrs = {}) {
   const el = document.createElement(tag);
@@ -69,6 +70,8 @@ function panel(title) {
   return section;
 }
 function removePrivateViews() {
+  stopRecordSync?.();
+  stopRecordSync = undefined;
   document.querySelectorAll('dialog').forEach(el => el.remove());
   root.replaceChildren();
 }
@@ -183,24 +186,40 @@ async function renderHousehold() {
   selector.value = selectedDomain.table;
   const toolbar = node('div',null,{class:'toolbar'});
   toolbar.append(selector,button('Refresh',()=>run(()=>refreshSession(session)),'secondary'),button('Add record',()=>openEditor(selectedDomain)));
-  section.append(toolbar,node('small','These records are stored in Supabase and shared with household members. Refresh to see another member’s changes. Up to 500 records per collection are shown.'));
+  section.append(toolbar,node('small','These records are stored in Supabase and shared with household members. Changes from other members appear automatically while this page is visible. Up to 500 records per collection are shown.'));
   const records = node('div'); section.append(records);
-  async function loadRecords() {
+  let request = 0, renderedRows, pendingRead = false;
+  async function loadRecords(background = false) {
     const domain = selectedDomain;
-    records.replaceChildren(node('p','Loading records…'));
+    const currentRequest = ++request;
+    const isCurrent = () => currentRequest === request && version === epoch && records.isConnected;
+    pendingRead = true;
+    if (!background) {
+      renderedRows = undefined;
+      records.replaceChildren(node('p','Loading records…'));
+    }
     try {
       const rows = await service.read(domain);
-      if (version !== epoch || !records.isConnected || selectedDomain !== domain) return;
+      if (!isCurrent()) return;
+      const snapshot = JSON.stringify(rows);
+      if (snapshot === renderedRows) return;
+      renderedRows = snapshot;
       records.replaceChildren();
       if (!rows.length) records.append(node('p','No shared records yet. Your local records remain in your local workspace.'));
       rows.forEach(row => {
         const card = node('article',null,{class:'record'});
         card.append(node('pre',domain.fields.map(([key,label])=>`${label}: ${row[key] ?? '—'}`).join('\n')));
-        if (domain.table === 'home_care_items') card.append(node('small',`Record ID: ${row.id}`));
         card.append(button('Edit',()=>openEditor(domain,row)),button('Delete',()=>confirmDelete(domain,row),'danger'));
         records.append(card);
       });
-    } catch (error) { if (version === epoch && records.isConnected) { records.replaceChildren(); message(error.message,true); } }
+    } catch (error) {
+      if (!isCurrent()) return;
+      renderedRows = undefined;
+      records.replaceChildren(node('p','Unable to load shared records. Retrying automatically…'));
+      if (!background) message(error.message,true);
+    } finally {
+      if (isCurrent()) pendingRead = false;
+    }
   }
   selector.addEventListener('change',()=> { selectedDomain = domains.find(d=>d.table === selector.value); loadRecords(); });
   try {
@@ -208,7 +227,17 @@ async function renderHousehold() {
     if (version !== epoch || !section.isConnected) return;
     info.textContent = `${household.name} · ${service.membership.role} · ${household.currency}`;
     await loadRecords();
-    if (version === epoch && section.isConnected && ['owner','admin'].includes(service.membership?.role)) renderInvitations(section);
+    if (version !== epoch || !section.isConnected) return;
+    if (['owner','admin'].includes(service.membership?.role)) renderInvitations(section);
+    const sync = () => {
+      if (!document.hidden && !busy && !pendingRead) loadRecords(true);
+    };
+    const timer = setInterval(sync, recordSyncInterval);
+    document.addEventListener('visibilitychange', sync);
+    stopRecordSync = () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
   } catch (error) { if (version === epoch) message(error.message,true); }
 }
 function modal(title) {
@@ -223,7 +252,12 @@ function openEditor(domain, original = null) {
   const inputs = domain.fields.map(([key,label,type,required]) => {
     let value = original?.[key] ?? (type === 'number' ? 0 : '');
     if (type === 'datetime-local' && value) value = new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset()*60000).toISOString().slice(0,16);
-    const input = field(form,key,label,type,required,value);
+    const isHomeCareItem = key === 'home_care_item_id';
+    const input = field(form,key,isHomeCareItem ? 'Home care item' : label,isHomeCareItem ? [] : type,required,value);
+    if (isHomeCareItem) {
+      input.append(node('option','Loading home care items…',{value:''}));
+      input.disabled = true;
+    }
     if (original && (key === domain.key || key === 'home_care_item_id')) input.disabled = true;
     return [key,type,input];
   });
@@ -238,6 +272,31 @@ function openEditor(domain, original = null) {
     dialog.close(); render(); message('Shared record saved.');
   });
   form.append(button('Cancel',()=>dialog.close(),'secondary')); dialog.showModal();
+  const homeCareItem = inputs.find(([key]) => key === 'home_care_item_id')?.[2];
+  if (homeCareItem) loadHomeCareChoices(dialog, form, homeCareItem, original);
+}
+
+async function loadHomeCareChoices(dialog, form, select, original) {
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  const version = epoch;
+  try {
+    const items = await service.homeCareChoices();
+    if (version !== epoch || !dialog.isConnected) return;
+    select.replaceChildren(node('option',items.length ? 'Select a home care item' : 'Add a Home care item first',{value:''}));
+    for (const item of items) {
+      const details = [item.title,item.provider,item.due_date].filter(Boolean).join(' · ');
+      select.append(node('option',details,{value:item.id}));
+    }
+    const originalId = original?.home_care_item_id;
+    if (originalId) select.value = originalId;
+    select.disabled = Boolean(original) || !items.length;
+    submit.disabled = original ? select.value !== originalId : !items.length;
+  } catch {
+    if (version === epoch && dialog.isConnected) {
+      select.options[0].textContent = 'Could not load home care items. Reopen this form to retry.';
+    }
+  }
 }
 function confirmDelete(domain,row) {
   const dialog = modal('Delete this shared record?');
