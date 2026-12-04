@@ -6,6 +6,9 @@ import { domains } from '../auth/domains.mjs';
 
 if (process.env.FCC_TEST_NON_PRODUCTION !== 'yes') throw new Error('Set FCC_TEST_NON_PRODUCTION=yes only for an isolated test Supabase project. Never run against production.');
 const {url,key}=publicConfig({SUPABASE_URL:process.env.FCC_TEST_SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY:process.env.FCC_TEST_SUPABASE_KEY});
+if (url !== 'https://lytlyemzothzsmcbkgwx.supabase.co') {
+  throw new Error('Private beta tests require the designated staging project.');
+}
 const accounts=['OWNER','MEMBER','OUTSIDER'].map(role=>{
   const email=process.env[`FCC_TEST_${role}_EMAIL`],password=process.env[`FCC_TEST_${role}_PASSWORD`];
   if(!email||!password) throw new Error(`Set test credentials for ${role}.`);
