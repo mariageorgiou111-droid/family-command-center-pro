@@ -2,7 +2,10 @@
 (() => {
   let callback;
   const store = 'fcc-supabase-auth-v1';
-  const state = window.mockState = { calls: [], member: null, failLogin: false };
+  const membershipStore = 'fcc-test-activated-member';
+  const state = window.mockState = {
+    calls: [], member: JSON.parse(sessionStorage.getItem(membershipStore) || 'null'), failLogin: false
+  };
   const session = () => JSON.parse(localStorage.getItem(store) || 'null');
   const emit = (event, value) => callback?.(event,value);
   window.mockAuthEvent = emit;
@@ -38,6 +41,7 @@
         if (body.password === undefined) return { data: { email: 'invitee@example.com' } };
         state.activated = true;
         state.member = { household_id: 'home-a', user_id: 'user-a', role: 'member' };
+        sessionStorage.setItem(membershipStore, JSON.stringify(state.member));
         return { data: { activated: true, email: 'invitee@example.com' } };
       }
     },
