@@ -202,6 +202,16 @@ try {
   await submit({password:'newpassword123',confirm:'newpassword123'});
   await wait('document.querySelector("#homeName")?.textContent === "Our household"');
   assert.equal(await evaluate('location.hash.includes("activate")'),false);
+  assert.equal(await evaluate('location.hash'),'#dashboard');
+  await command('Page.reload');
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+  await navigate(activationUrl('d'.repeat(64)));
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+  assert.equal(await evaluate('location.hash'),'#dashboard');
+  assert.equal(await evaluate('mockState.calls.some(call=>call[0]==="activate-household-invite")'),false);
+  await evaluate('dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true})); dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}))');
+  await wait('document.querySelector("#homeName")?.textContent === "Our household"');
+
   console.log('PASS: Chromium auth forms, protected routes, onboarding, invite display/revocation, recovery, logout, reload persistence, auth-event clearing and local data preservation. SDK mocked; no live RLS claim.');
 } finally {
   socket?.close();chrome.kill('SIGTERM');server.close();
