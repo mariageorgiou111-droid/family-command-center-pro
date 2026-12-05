@@ -35,6 +35,7 @@ let activation = inviteOnly && activationToken !== null
   ? { token: activationToken, email: '', failed: !/^[0-9a-f]{64}$/.test(activationToken) }
   : null;
 let invitationEmail = '';
+let resumeActivation = false;
 let recovery = callback.searchParams.get('flow') === 'recovery';
 if (inviteOnly && (activation || callback.searchParams.has('join') || callbackFragment.has('fcc_activation'))) {
   // Retire the previous Auth invitation links without consuming their OTP.
@@ -138,7 +139,7 @@ async function logout() {
   // Remove data before waiting for the network; never clear application storage.
   const wasSession = session;
   await refreshSession(null);
-  pendingToken = ''; recovery = false; activation = null; invitationEmail = '';
+  pendingToken = ''; recovery = false; activation = null; invitationEmail = ''; resumeActivation = false;
   history.replaceState(null, '', location.pathname + '#login');
   const { error } = await client.auth.signOut({ scope: 'local' });
   if (error) {
@@ -156,6 +157,7 @@ function render() {
     activation = null;
     pendingToken = '';
     invitationEmail = '';
+    resumeActivation = false;
     history.replaceState(null, '', location.pathname + location.search + '#dashboard');
   }
   if (activation) {
@@ -178,7 +180,7 @@ function render() {
 }
 async function activateInvitation(token, password) {
   const { data, error } = await client.functions.invoke('activate-household-invite', {
-    body: { token, password }
+    body: { token, password, ...(localAccountLanguage && password !== undefined ? { language: currentLanguage() } : {}) }
   });
   if (error?.context?.status === 410) return { invalid: true };
   if (error) throw new Error('Unable to verify or activate the invitation. Please try again.');
@@ -225,11 +227,21 @@ function renderLanguagePicker(parent) {
   });
 }
 
+function resumeInvitation(token, email) {
+  pendingToken = token;
+  invitationEmail = email;
+  resumeActivation = true;
+  activation = null;
+  go(session ? 'onboarding' : 'login');
+  if (!session) message('Sign in with the password you set to finish joining the household.');
+}
+
 function renderActivation() {
   const section = panel('Set your password');
   renderLanguagePicker(section);
   if (activation.failed) {
     section.append(node('p','This invitation is invalid, expired or already used. Ask the household owner to send a new invitation.'));
+    section.append(node('p','If you already set your password, sign in with it.'));
     section.append(button('Back to sign in', () => { activation = null; go('login'); }, 'secondary'));
     return;
   }
@@ -241,11 +253,7 @@ function renderActivation() {
       if (activation !== current) return;
       if (result.invalid) current.failed = true;
       else if (result.signIn) {
-        pendingToken = current.token;
-        invitationEmail = result.email;
-        activation = null;
-        go('login');
-        message('Sign in with your existing account to accept this invitation.');
+        resumeInvitation(current.token, result.email);
         return;
       } else current.email = result.email;
       render();
@@ -274,11 +282,7 @@ function renderActivation() {
       return;
     }
     if (result.signIn) {
-      pendingToken = current.token;
-      invitationEmail = result.email;
-      activation = null;
-      go('login');
-      message('Sign in with your existing account to accept this invitation.');
+      resumeInvitation(current.token, result.email);
       return;
     }
     if (!result.activated) throw new Error('Activation could not finish.');
@@ -300,6 +304,7 @@ function renderAuth(route) {
   section.append(node('p', 'Each household member needs their own account. Use the email address your invitation was sent to.'));
   const form = node('form'); section.append(form);
   const email = route !== 'reset' ? field(form,'email','Email','email',true,invitationEmail) : null;
+  if (email && route === 'login' && resumeActivation) email.readOnly = true;
   const isNewPassword = route === 'signup' || route === 'reset';
   const passwordLabel = isNewPassword ? `Password (at least ${minimumPasswordLength} characters)` : 'Password';
   const password = route === 'login' || isNewPassword ? field(form,'password',passwordLabel,'password') : null;
@@ -338,7 +343,9 @@ function renderAuth(route) {
     const nav = node('nav');
     nav.append(link('Sign in','login'));
     if (!inviteOnly) nav.append(link('Create account','signup'));
-    else section.append(node('p',pendingToken
+    else section.append(node('p',resumeActivation
+      ? 'Sign in with the password you set to finish joining the household.'
+      : pendingToken
       ? 'This is a household link for an existing account. New members need the activation link from a new invitation email.'
       : 'New member? Open the invitation email sent from your household.'));
     nav.append(link('Forgot password?','forgot')); section.append(nav);
@@ -346,6 +353,31 @@ function renderAuth(route) {
 }
 function renderOnboarding() {
   const section = panel('Set up your shared household');
+  if (resumeActivation && pendingToken) {
+    section.append(node('p','Finish joining with your original invitation.'));
+    section.append(button('Finish joining household', () => run(async () => {
+      const current = session;
+      if (!current) return;
+      try {
+        await service.accept(pendingToken);
+      } catch (error) {
+        if (session?.user.id !== current.user.id) return;
+        // A lost response can occur after the database has committed the join.
+        await refreshSession(session);
+        if (session?.user.id === current.user.id && ready && !service.membership) {
+          message(error?.message || 'Request failed. Please try again.', true);
+        }
+        return;
+      }
+      if (session?.user.id !== current.user.id) return;
+      pendingToken = '';
+      invitationEmail = '';
+      resumeActivation = false;
+      history.replaceState(null, '', location.pathname + location.search + '#dashboard');
+      await refreshSession(session);
+    })));
+    return;
+  }
   section.append(node('p','Create a new, empty household or accept an invitation. Existing local data stays in the local workspace and is never uploaded automatically.'));
   const create = node('form'); create.append(node('h2','Create a household'));
   const name = field(create,'household','Household name'); name.maxLength = 80;

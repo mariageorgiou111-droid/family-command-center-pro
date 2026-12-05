@@ -28,6 +28,8 @@ Deno.serve(environment.local ? { hostname: "127.0.0.1", port: Number(Deno.env.ge
   const body = await request.json().catch(() => null);
   const token = body?.token;
   const password = body?.password;
+  const language = environment.local && (body?.language === "en" || body?.language === "el")
+    ? body.language : undefined;
   if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) {
     return reply(400, { error: "This invitation is unavailable." });
   }
@@ -65,6 +67,7 @@ Deno.serve(environment.local ? { hostname: "127.0.0.1", port: Number(Deno.env.ge
       });
       const { data, error } = await admin.auth.admin.createUser({
         email: invitation.email, password, email_confirm: true,
+        ...(language ? { user_metadata: { fcc_ui_language: language } } : {}),
       });
       if (error || !data.user) return reply(409, { error: "Activation could not finish. Verify the invitation again." });
 

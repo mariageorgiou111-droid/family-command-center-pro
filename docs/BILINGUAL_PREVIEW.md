@@ -67,3 +67,13 @@ The test environment used standalone Deno, a loopback route adapter, real Supaba
 - The activation handler rejected expired, revoked, reused and altered tokens. A malformed token and a short password were also rejected. After attempted reuse, both original passwords still worked.
 - Both languages passed navigation and horizontal overflow checks for Dashboard, Calendar, Tasks, Home Care, Finance, Meals and Settings at 390, 820 and 1440 pixels. Test records were saved for events, tasks, cleaning, maintenance, inventory, service history, transactions, bills, budgets, savings, meals and groceries. The finance report view and account-language setting were exercised.
 - Hosted Edge gateway and email, loss of a service between Auth user creation and membership assignment, and physical-device behavior remain open.
+
+## Interrupted invitation recovery
+
+If Auth creates the account but the membership transaction rolls back, the invitation remains pending. Reopen the original email link and verify it. Sign in with the password already set, then select **Finish joining household**. The invitation token stays in memory during the flow. A fresh browser must reopen the link. If the link is expired or revoked, request a new invitation and use the same account.
+
+The existing authenticated acceptance RPC verifies account identity, confirmed email, invitation state and household membership. The recovery path never resets or rewrites a password. If the join request loses its response, the app reloads the account's membership before showing a failure. A successful join therefore recovers from a lost response without submitting another membership.
+
+The local suite forces an actual database write failure after Auth has created the test user. It also issues concurrent activation requests, checks replay rejection and counts the resulting user and membership rows. The browser test covers a dropped request, a reopened invitation after closing a browser context, repeated clicks, a committed join with its response dropped, and the saved Greek locale in a new session. The local Edge function initializes account language only for newly created users. Existing metadata stays intact.
+
+Hosted deployment, a real interrupted connection on a physical device, and a production gateway restart remain outside this local verification.

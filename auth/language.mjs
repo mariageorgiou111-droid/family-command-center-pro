@@ -4,6 +4,10 @@ Shared household · Family Command Center PRO|Κοινό νοικοκυριό ·
 Loading secure session…|Φόρτωση ασφαλούς σύνδεσης…
 Enable JavaScript to sign in. Your local data has not been changed.|Ενεργοποιήστε τη JavaScript για να συνδεθείτε. Τα τοπικά δεδομένα παραμένουν ίδια.
 Language|Γλώσσα
+If you already set your password, sign in with it.|Αν ορίσατε ήδη τον κωδικό σας, συνδεθείτε με αυτόν.
+Sign in with the password you set to finish joining the household.|Συνδεθείτε με τον κωδικό σας για να ολοκληρώσετε την ένταξη στο νοικοκυριό.
+Finish joining with your original invitation.|Ολοκληρώστε την ένταξη με την αρχική σας πρόσκληση.
+Finish joining household|Ολοκλήρωση ένταξης στο νοικοκυριό
 Language saved to your account.|Η γλώσσα αποθηκεύτηκε στον λογαριασμό σας.
 Could not save your language to your account.|Η γλώσσα δεν αποθηκεύτηκε στον λογαριασμό σας.
 Completed at|Ολοκληρώθηκε

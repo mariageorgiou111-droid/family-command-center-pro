@@ -98,9 +98,49 @@ assert.equal((await activate('broken',password)).status,400);
 assert.equal((await activate(en.token,'short')).status,400);
 console.log('PASS Mailpit bilingual delivery, expiry, revocation, tampering and password validation');
 
+const interrupted = await invite('interrupted','el');
+const parallel = await invite('parallel','en');
+function localSql(input) {
+  const result = spawnSync(fixture,['-h','127.0.0.1','-p',databasePort,'-X','-v','ON_ERROR_STOP=1','-At'],{
+    input,encoding:'utf8'
+  });
+  assert.equal(result.status,0,'Loopback SQL fixture failed');
+  return result.stdout.trim();
+}
+assert.match(interrupted.email,/^fcc-interrupted-[0-9a-f]{8}@example\.test$/);
+localSql(`
+CREATE FUNCTION public.fcc_test_fail_membership() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM auth.users WHERE id=NEW.user_id AND email='${interrupted.email}') THEN
+    RAISE EXCEPTION 'fixture membership failure';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER fcc_test_fail_membership BEFORE INSERT ON public.household_memberships
+  FOR EACH ROW EXECUTE FUNCTION public.fcc_test_fail_membership();
+`);
+try {
+  assert.equal((await request(url,'/functions/v1/activate-household-invite',{
+    token:interrupted.token,password,language:'el'
+  },key)).status,503);
+} finally {
+  localSql('DROP TRIGGER fcc_test_fail_membership ON public.household_memberships; DROP FUNCTION public.fcc_test_fail_membership();');
+}
+const recoveryUser = await login(interrupted.email);
+assert.equal(recoveryUser.status,200);
+assert.equal(recoveryUser.data.user.user_metadata.fcc_ui_language,'el');
+const recoveryToken = recoveryUser.data.access_token;
+assert.deepEqual((await request(url,'/rest/v1/household_memberships?select=household_id',null,recoveryToken)).data,[]);
+assert.equal((await activate(interrupted.token,'Different fixture password!')).data.signIn,true);
+assert.equal((await request(url,'/auth/v1/token?grant_type=password',{email:interrupted.email,password:'Different fixture password!'})).status,400);
+const results = await Promise.all([activate(parallel.token,password),activate(parallel.token,password)]);
+assert.deepEqual(results.map(result=>result.status).sort(),[200,410]);
+assert.equal((await login(parallel.email)).status,200);
+console.log('PASS Auth survives a rolled-back membership write; concurrent activation is single-use');
+
 if (process.env.FCC_LOCAL_BROWSER_SDK) {
   const browser = spawnSync('python3',['tests/local-edge-browser.py'],{
-    input:JSON.stringify({en,el,password,user}),stdio:['pipe','inherit','inherit']
+    input:JSON.stringify({en,el,password,user,interrupted}),stdio:['pipe','inherit','inherit']
   });
   assert.equal(browser.status,0,'Loopback Edge browser checks failed');
 } else {
@@ -109,6 +149,26 @@ if (process.env.FCC_LOCAL_BROWSER_SDK) {
     assert.equal((await activate(fixture.token,password)).status,200);
   }
 }
+if (!process.env.FCC_LOCAL_BROWSER_SDK) {
+  const resumed = await request(url,'/rest/v1/rpc/accept_household_invitation',{
+    p_invitation_token:interrupted.token
+  },recoveryToken);
+  assert.equal(resumed.status,200);
+}
+const signedInAgain = await login(interrupted.email);
+assert.equal(signedInAgain.data.user.user_metadata.fcc_ui_language,'el');
+for (const entry of [interrupted,parallel]) {
+  assert.match(entry.email,/^fcc-[a-z]+-[0-9a-f]{8}@example\.test$/);
+  const counts = localSql(`SELECT count(DISTINCT users.id),count(memberships.user_id)
+    FROM auth.users users LEFT JOIN public.household_memberships memberships
+      ON memberships.user_id=users.id WHERE users.email='${entry.email}';`);
+  assert.equal(counts,'1|1');
+}
+assert.equal((await request(url,'/rest/v1/rpc/accept_household_invitation',{
+  p_invitation_token:interrupted.token
+},recoveryToken)).status,409);
+console.log('PASS recovered account has one membership, unchanged credentials and preserved Greek preference');
+
 for (const fixture of [en,el]) {
   assert.equal((await login(fixture.email)).status,200);
   assert.equal((await activate(fixture.token)).status,410);

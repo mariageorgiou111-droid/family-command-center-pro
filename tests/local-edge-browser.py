@@ -23,7 +23,12 @@ def activate(page, fixture, password, language):
     expect(page.locator("#app")).to_contain_text(fixture["email"])
     page.locator("input[name=password]").fill(password)
     page.locator("input[name=confirm]").fill(password)
-    page.locator("form").evaluate("(form) => form.requestSubmit()")
+    if language == "en":
+        pattern = "**/functions/v1/activate-household-invite"
+        page.route(pattern, lambda route: route.abort(), times=1)
+        page.locator("form").evaluate("(form) => form.requestSubmit()")
+        expect(page.locator("#status")).to_contain_text("Please try again.")
+    page.locator("form").evaluate("(form) => { form.requestSubmit(); form.requestSubmit(); }")
     expect(page.locator("#homeName")).to_be_visible(timeout=15000)
     assert "activate=" not in page.url
 
@@ -84,6 +89,51 @@ def modules(page, language, fixture):
     expect(page.locator("#dashboard")).to_be_visible()
 
 
+def recover(browser, fixture, password, origin, route_request):
+    with browser.new_context() as first:
+        first.route("**/*",route_request)
+        page = first.new_page()
+        page.goto(fixture["link"])
+        page.get_by_role("button",name="Επαλήθευση πρόσκλησης").click()
+        expect(page.locator("input[name=email]")).to_have_value(fixture["email"])
+        assert "activate=" not in page.url
+        assert not page.evaluate("(token) => JSON.stringify([localStorage,sessionStorage]).includes(token)",fixture["token"])
+    with browser.new_context() as second:
+        second.route("**/*",route_request)
+        page = second.new_page()
+        page.goto(fixture["link"])
+        page.get_by_role("button",name="Επαλήθευση πρόσκλησης").click()
+        expect(page.locator("input[name=email]")).to_have_value(fixture["email"])
+        expect(page.locator("input[name=email]")).to_have_attribute("readonly","")
+        expect(page.locator("input[name=confirm]")).to_have_count(0)
+        page.locator("input[name=password]").fill(password)
+        page.locator("form").evaluate("(form) => form.requestSubmit()")
+        finish = page.get_by_role("button",name="Ολοκλήρωση ένταξης στο νοικοκυριό")
+        expect(finish).to_be_visible(timeout=12000)
+        expect(page.locator("input[name=household]")).to_have_count(0)
+        accepted = []
+        def drop_join_response(route):
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            accepted.append(route.fetch().status)
+            route.abort()
+
+        page.route("**/rest/v1/rpc/accept_household_invitation",drop_join_response)
+        finish.evaluate("(button) => { button.click(); button.click(); }")
+        expect(page.locator("#homeName")).to_be_visible(timeout=12000)
+        assert accepted == [200], accepted
+        page.reload()
+        expect(page.locator("#homeName")).to_be_visible(timeout=12000)
+        expect(page.locator("html")).to_have_attribute("lang","el")
+    with browser.new_context() as third:
+        third.route("**/*",route_request)
+        page = third.new_page()
+        support["signin"](page,fixture["email"],password,origin)
+        expect(page.locator("html")).to_have_attribute("lang","el")
+    print("PASS browser closure, reopened recovery link, double click, committed join with lost response, refresh and fresh Greek sign-in",flush=True)
+
+
 if __name__ == "__main__":
     fixtures = json.load(sys.stdin)
     root = Path(__file__).resolve().parents[1]
@@ -126,3 +176,5 @@ if __name__ == "__main__":
                     support["signin"](page,fixture["email"],fixtures["password"],origin)
                     expect(page.locator("html")).to_have_attribute("lang",language)
                 print(f"PASS WebKit {device} · {language} email activation, new password, seven sections, and new-session locale",flush=True)
+
+            recover(browser,fixtures["interrupted"],fixtures["password"],origin,route_request)
