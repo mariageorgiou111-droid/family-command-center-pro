@@ -86,6 +86,14 @@ try {
     assert.equal(await evaluate('document.querySelector("#app").textContent.includes("Add record")'),false);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
   }
+  await evaluate('location.hash="tasks"');
+  await wait('Boolean(document.querySelector("#taskDue"))');
+  assert.equal(await evaluate('document.querySelector("#taskDue").type'),'date');
+  assert.equal(await evaluate('document.querySelector("#taskDue").lang'),'en-GB');
+  await evaluate(`(() => {const control = document.querySelector('#taskDue'); control.value = '2026-12-05'; control.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  assert.equal(await evaluate('document.querySelector("#taskDue").nextElementSibling.textContent'),'05/12/2026');
+  assert.equal(await evaluate('document.querySelector("#taskDue").value'),'2026-12-05');
+  await evaluate('location.hash="meals"');
   await wait('document.querySelectorAll(".shared-week > div").length === 7');
   await evaluate(`Array.from(document.querySelectorAll('#nav button')).find(button => button.textContent.includes('Settings')).click()`);
   await wait('document.querySelector("#app").textContent.includes("Our household · owner")');
