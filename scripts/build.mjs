@@ -16,7 +16,12 @@ export function publicConfig(env, { localTest = false } = {}) {
     try { payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString()); } catch {}
     if (payload?.role !== 'anon') throw new Error('Only a publishable or anon key may be included in browser assets.');
   }
-  return { url: parsed.origin, key, ...(localTest ? {localTest:true} : {}) };
+  const config = { url: parsed.origin, key };
+  if (localTest) {
+    config.localTest = true;
+    if (env.FCC_LOCAL_EDGE_INVITES === 'yes') config.localEdgeInvites = true;
+  }
+  return config;
 }
 
 // Keep original visual assets and markup as the source of truth. No legacy data scripts are loaded.

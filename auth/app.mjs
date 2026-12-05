@@ -20,7 +20,8 @@ const localAccountLanguage = config?.localTest === true && location.hostname ===
   /^http:\/\/127\.0\.0\.1:[0-9]+$/.test(config.url);
 const accountLanguageKey = 'fcc_ui_language';
 let savingLanguage = false;
-const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
+const inviteOnly = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co' ||
+  (localAccountLanguage && config.localEdgeInvites === true);
 const callback = new URL(location.href);
 const invitationLanguage = callback.searchParams.get('lang');
 if (['en','el'].includes(invitationLanguage)) {
@@ -30,12 +31,12 @@ if (['en','el'].includes(invitationLanguage)) {
 } else loadLanguage();
 const callbackFragment = new URLSearchParams(callback.hash.slice(1));
 const activationToken = callbackFragment.get('activate');
-let activation = staging && activationToken !== null
+let activation = inviteOnly && activationToken !== null
   ? { token: activationToken, email: '', failed: !/^[0-9a-f]{64}$/.test(activationToken) }
   : null;
 let invitationEmail = '';
 let recovery = callback.searchParams.get('flow') === 'recovery';
-if (staging && (activation || callback.searchParams.has('join') || callbackFragment.has('fcc_activation'))) {
+if (inviteOnly && (activation || callback.searchParams.has('join') || callbackFragment.has('fcc_activation'))) {
   // Retire the previous Auth invitation links without consuming their OTP.
   if (!activation) activation = { failed: true };
   callback.searchParams.delete('join');
@@ -151,7 +152,7 @@ function render() {
   if (!ready) return;
   document.title = t('Shared household · Family Command Center PRO');
   document.querySelector('body > header > span').textContent = t('Shared household');
-  if (staging && !recovery && session && service.membership && (activation || pendingToken)) {
+  if (inviteOnly && !recovery && session && service.membership && (activation || pendingToken)) {
     activation = null;
     pendingToken = '';
     invitationEmail = '';
@@ -170,7 +171,7 @@ function render() {
     bar.append(node('p', t('Signed in as') + ' ' + session.user.email), button('Sign out', () => run(logout), 'secondary'));
     root.append(bar);
   }
-  if (staging && route === 'signup') renderAuth('login');
+  if (inviteOnly && route === 'signup') renderAuth('login');
   else if (['login','signup','forgot','reset'].includes(route)) renderAuth(route);
   else if (route === 'onboarding') renderOnboarding();
   else renderHousehold();
@@ -336,7 +337,7 @@ function renderAuth(route) {
   if (route !== 'reset') {
     const nav = node('nav');
     nav.append(link('Sign in','login'));
-    if (!staging) nav.append(link('Create account','signup'));
+    if (!inviteOnly) nav.append(link('Create account','signup'));
     else section.append(node('p',pendingToken
       ? 'This is a household link for an existing account. New members need the activation link from a new invitation email.'
       : 'New member? Open the invitation email sent from your household.'));
@@ -634,11 +635,11 @@ function renderInvitations(parent) {
   const form = node('form'), output = node('output'); output.hidden = true;
   const email = field(form,'invite-email','Their email','email');
   const role = field(form,'role','Role',['member','admin']);
-  const inviteLanguage = staging && service.membership.role === 'owner'
+  const inviteLanguage = inviteOnly && service.membership.role === 'owner'
     ? languagePicker(form,'invite-language','Invitation email language') : null;
-  formAction(form,staging && service.membership.role === 'owner' ? 'Send invitation email' : 'Create invitation',async()=>{
+  formAction(form,inviteOnly && service.membership.role === 'owner' ? 'Send invitation email' : 'Create invitation',async()=>{
     const version = epoch;
-    if (staging && service.membership.role === 'owner') {
+    if (inviteOnly && service.membership.role === 'owner') {
       const { error } = await client.functions.invoke('send-household-invite', {
         body: { email: email.value.trim(), role: role.value, language: inviteLanguage.value }
       });
@@ -709,7 +710,7 @@ if (!config?.url || !config?.key || !window.supabase?.createClient) {
   restoreSession();
   window.addEventListener('hashchange',()=>{
     const fragment = new URLSearchParams(location.hash.slice(1));
-    if (staging && (fragment.has('activate') || fragment.has('fcc_activation'))) {
+    if (inviteOnly && (fragment.has('activate') || fragment.has('fcc_activation'))) {
       location.reload();
       return;
     }

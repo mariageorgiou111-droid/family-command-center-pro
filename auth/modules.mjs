@@ -121,7 +121,7 @@ export function mountModule(page, target, context, reload) {
     const dateReadouts = new Map();
     inputs.forEach(([key,input])=>{
       const descriptor=domain.fields.find(([column])=>column===key);
-      if (!input.closest('label') && !input.getAttribute('aria-label')) input.setAttribute('aria-label',descriptor[1]);
+      if (!input.closest('label') && !input.getAttribute('aria-label')) input.setAttribute('aria-label',t(descriptor[1]));
       input.required=descriptor[3];
       if (input.type==='date') {
         const readout=node('small',null);
@@ -290,7 +290,7 @@ export function mountModule(page, target, context, reload) {
           for (const type of mealTypes) {
             const row=visible.find(item=>item.day_of_week===day && item.meal_type===type);
             if (row) column.append(renderRow(row));
-            else column.append(button('+ '+type,()=>{
+            else column.append(button('+ '+t(type),()=>{
               reset();el('mealDay').value=day;el('mealType').value=type;el('mealName').focus();
             },'ghost'));
           }

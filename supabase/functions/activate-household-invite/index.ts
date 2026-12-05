@@ -1,8 +1,10 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.8";
 import postgres from "npm:postgres@3.4.7";
 
-const origin = "https://fcc-pro-private-staging.pages.dev";
-const project = "https://lytlyemzothzsmcbkgwx.supabase.co";
+import { inviteEnvironment } from "../_shared/invite-environment.ts";
+
+const environment = inviteEnvironment();
+const { origin } = environment;
 const headers = {
   "Access-Control-Allow-Origin": origin,
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
@@ -13,15 +15,15 @@ const headers = {
 const reply = (status: number, body: Record<string, unknown>) => Response.json(body, { status, headers });
 
 const dbUrl = Deno.env.get("SUPABASE_DB_URL");
-const db = dbUrl ? postgres(dbUrl, { prepare: false, max: 1, connect_timeout: 5, idle_timeout: 5 }) : null;
+const db = environment.valid && dbUrl ? postgres(dbUrl, { prepare: false, max: 1, connect_timeout: 5, idle_timeout: 5 }) : null;
 
-Deno.serve(async (request) => {
+Deno.serve(environment.local ? { hostname: "127.0.0.1", port: Number(Deno.env.get("FCC_LOCAL_EDGE_PORT")) } : {}, async (request) => {
   if (request.headers.get("Origin") !== origin) return reply(403, { error: "Origin not allowed." });
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return reply(405, { error: "Method not allowed." });
   const url = Deno.env.get("SUPABASE_URL");
   const secret = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (url !== project || !secret || !db) return reply(503, { error: "Activation unavailable." });
+  if (!environment.valid || !url || !secret || !db) return reply(503, { error: "Activation unavailable." });
 
   const body = await request.json().catch(() => null);
   const token = body?.token;

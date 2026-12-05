@@ -8,6 +8,9 @@ test('local auth build accepts only loopback and Cloudflare builds reject loopba
   const options = { localTest:true };
   assert.deepEqual(publicConfig(local,options), {url:local.SUPABASE_URL,key:local.SUPABASE_PUBLISHABLE_KEY,localTest:true});
   assert.throws(() => publicConfig(local), /HTTPS/);
+  const wantsEdges = {...local,FCC_LOCAL_EDGE_INVITES:'yes'};
+  assert.equal(publicConfig(wantsEdges,options).localEdgeInvites,true);
+  assert.equal(publicConfig({...wantsEdges,SUPABASE_URL:'https://remote.supabase.co'}).localEdgeInvites,undefined);
   assert.throws(() => publicConfig({...local,SUPABASE_URL:'https://remote.supabase.co'},options), /127\.0\.0\.1/);
   assert.throws(() => publicConfig({...local,SUPABASE_PUBLISHABLE_KEY:'sb_secret_fixture'},options), /publishable or anon/);
 });

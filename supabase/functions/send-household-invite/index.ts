@@ -1,7 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.8";
 
-const origin = "https://fcc-pro-private-staging.pages.dev";
-const project = "https://lytlyemzothzsmcbkgwx.supabase.co";
+import { inviteEnvironment } from "../_shared/invite-environment.ts";
+
+const environment = inviteEnvironment();
+const { origin } = environment;
 const headers = {
   "Access-Control-Allow-Origin": origin,
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
@@ -12,7 +14,7 @@ const headers = {
 const reply = (status: number, error?: string) =>
   Response.json(error ? { error } : { sent: true }, { status, headers });
 
-Deno.serve(async (request) => {
+Deno.serve(environment.local ? { hostname: "127.0.0.1", port: Number(Deno.env.get("FCC_LOCAL_EDGE_PORT")) } : {}, async (request) => {
   if (request.headers.get("Origin") !== origin) return reply(403, "Origin not allowed.");
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   if (request.method !== "POST") return reply(405, "Method not allowed.");
@@ -21,8 +23,8 @@ Deno.serve(async (request) => {
   const url = Deno.env.get("SUPABASE_URL");
   const anon = Deno.env.get("SUPABASE_ANON_KEY");
   const mailKey = Deno.env.get("FCC_BREVO_API_KEY");
-  const sender = Deno.env.get("FCC_INVITE_SENDER");
-  if (url !== project || !anon || !mailKey || !sender) return reply(503, "Invitation email is unavailable.");
+  const sender = environment.local ? "invites@fcc.example.test" : Deno.env.get("FCC_INVITE_SENDER");
+  if (!environment.valid || !url || !anon || (!environment.local && (!mailKey || !sender))) return reply(503, "Invitation email is unavailable.");
 
   const options = { auth: { persistSession: false, autoRefreshToken: false } };
   const caller = createClient(url, anon, { ...options, global: { headers: { Authorization: authorization } } });
@@ -37,7 +39,7 @@ Deno.serve(async (request) => {
     const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
     const role = body?.role;
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-        !["member", "admin"].includes(role)) return reply(400, "Invalid email or role.");
+        !["member", "admin"].includes(role) || (environment.local && !email.endsWith(".test"))) return reply(400, "Invalid email or role.");
 
     // The existing RPC enforces scoping, duplicate checks and rate limits.
     const { data, error } = await caller.rpc("create_household_invitation", {
@@ -54,21 +56,24 @@ Deno.serve(async (request) => {
     const subject = greek ? "Πρόσκληση στο Family Command Center PRO" :
       "You’ve been invited to Family Command Center PRO";
     const linkLabel = greek ? "Ανοίξτε την πρόσκληση στο νοικοκυριό" : "Open household invitation";
-    const redirect = new URL("/shared", origin);
+    const redirect = new URL(environment.local ? "/shared.html" : "/shared", origin);
     if (greek) redirect.searchParams.set("lang", "el");
     else if (body?.language === "en") redirect.searchParams.set("lang", "en");
     redirect.hash = new URLSearchParams({ activate: invitation.invitation_token }).toString();
-    const delivered = await fetch("https://api.brevo.com/v3/smtp/email", {
+    const text = `${linkLabel}: ${redirect.href}`;
+    const html = `<p><a href="${redirect.href}">${linkLabel}</a></p>`;
+    const delivered = await fetch(environment.local ? `${environment.mail}/api/v1/send` :
+      "https://api.brevo.com/v3/smtp/email", {
       method: "POST",
-      headers: { "api-key": mailKey, "Content-Type": "application/json" },
+      headers: environment.local ? { "Content-Type": "application/json" } :
+        { "api-key": mailKey!, "Content-Type": "application/json" },
+      redirect: "error",
       signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({
-        sender: { email: sender, name: "Family Command Center PRO" },
-        to: [{ email }],
-        subject,
-        textContent: `${linkLabel}: ${redirect.href}`,
-        htmlContent: `<p><a href="${redirect.href}">${linkLabel}</a></p>`,
-      }),
+      body: JSON.stringify(environment.local
+        ? { From: { Email: sender, Name: "Family Command Center PRO" }, To: [{ Email: email }],
+          Subject: subject, Text: text, HTML: html }
+        : { sender: { email: sender, name: "Family Command Center PRO" }, to: [{ email }],
+          subject, textContent: text, htmlContent: html }),
     }).then((response) => response.ok, () => false);
     if (delivered) return reply(200);
 
