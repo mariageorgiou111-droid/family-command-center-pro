@@ -31,6 +31,18 @@ const completion = {
 };
 const dayString = d => [d.getFullYear(),d.getMonth()+1,d.getDate()].map(x=>String(x).padStart(2,'0')).join('-');
 
+export function displayDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
+}
+
+export function displayTimestamp(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  const time = new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date);
+  return displayDate(dayString(date)) + ' ' + time;
+}
+
 export function mountModule(page, target, context, reload) {
   const {service,household,isCurrent,node,button,field,run,message,confirmDelete} = context;
   const [id,...keys] = sections[page];
@@ -88,6 +100,7 @@ export function mountModule(page, target, context, reload) {
   if (page === 'Finance') setupFinance();
 
   for (const key of keys) bindCollection(key);
+  section.querySelectorAll('input[type=date], input[type=month], input[type=time]').forEach(input=>{input.lang='en-GB';});
 
   function bindCollection(key) {
     const [table,listId,buttonId,mapping] = specs[key];
@@ -103,15 +116,25 @@ export function mountModule(page, target, context, reload) {
     const cancel = button('Cancel',reset,'ghost');
     cancel.hidden=true;
     form.append(cancel);
+    const dateReadouts = new Map();
     inputs.forEach(([key,input])=>{
       const descriptor=domain.fields.find(([column])=>column===key);
       if (!input.closest('label') && !input.getAttribute('aria-label')) input.setAttribute('aria-label',descriptor[1]);
       input.required=descriptor[3];
+      if (input.type==='date') {
+        const readout=node('small',null);
+        const update=()=>{readout.textContent=input.value ? displayDate(input.value) : 'DD/MM/YYYY';};
+        input.after(readout);
+        input.addEventListener('input',update);
+        input.addEventListener('change',update);
+        dateReadouts.set(input,update);
+        update();
+      }
     });
 
     function reset() {
       editing=null;
-      inputs.forEach(([key,input],index)=>{input.disabled=false; input.value=defaults[index];});
+      inputs.forEach(([key,input],index)=>{input.disabled=false; input.value=defaults[index]; dateReadouts.get(input)?.();});
       if (key==='cleaning') scheduleOptions();
       save.textContent=initialLabel;
       cancel.hidden=true;
@@ -191,6 +214,7 @@ export function mountModule(page, target, context, reload) {
           input.append(node('option',String(value),{value:String(value)}));
         }
         input.value=value;
+        dateReadouts.get(input)?.();
         input.disabled=column===domain.key || column==='home_care_item_id';
       }
       save.textContent='Save changes';
@@ -210,7 +234,8 @@ export function mountModule(page, target, context, reload) {
           const value=row[column];
           if (value==null || value==='') return '';
           const display=type==='checkbox' ? value ? 'Yes' : 'No' :
-            ['cost','amount','target_amount','saved_amount'].includes(column) ? money.format(value) : value;
+            ['cost','amount','target_amount','saved_amount'].includes(column) ? money.format(value) :
+            type==='date' ? displayDate(value) : type==='datetime-local' ? displayTimestamp(value) : value;
           return label+': '+display;
         }).filter(Boolean);
       details.append(node('small',extra.join(' · ')));
@@ -297,7 +322,7 @@ export function mountModule(page, target, context, reload) {
     el('reportYear').setAttribute('aria-label','Report year');
     for (let month=0;month<12;month++) {
       const value=String(month+1).padStart(2,'0');
-      el('reportMonth').append(node('option',new Intl.DateTimeFormat(undefined,{month:'long'}).format(new Date(2026,month,1)),{value}));
+      el('reportMonth').append(node('option',new Intl.DateTimeFormat('en-GB',{month:'long'}).format(new Date(2026,month,1)),{value}));
     }
     const fillYears=()=>{
       const previous=el('reportYear').value || today.slice(0,4);
