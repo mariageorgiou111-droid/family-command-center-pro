@@ -1,6 +1,6 @@
 import { HouseholdService, takeInvitation, routeFor } from './service.mjs';
 import { domains } from './domains.mjs';
-import { mountModule } from './modules.mjs';
+import { displayDate, displayTimestamp, mountModule } from './modules.mjs';
 import { appearancePreference, setAppearancePreference } from './appearance.mjs';
 
 const navIcons = ['⌂','▣','✓','⌂','€','🍴','⚙'];
@@ -358,7 +358,7 @@ async function renderHousehold() {
     section.querySelector('#timeSky').classList.toggle('household-night',night);
     section.querySelector('#homeName').textContent = household.name;
     section.querySelector('#dashboardCurrency').textContent = household.currency;
-    section.querySelector('#dashboardDate').textContent = formatHouseholdDate(now,household.date_format);
+    section.querySelector('#dashboardDate').textContent = displayDate(formatHouseholdDate(now,'iso'));
   };
   updateAppearance();
   const appearanceTimer = setInterval(updateAppearance,60000);
@@ -369,16 +369,15 @@ async function renderHousehold() {
     settings.append(node('h2','Manage Household'),
       node('p',household.name + ' · ' + service.membership.role),
       node('p','Currency: ' + household.currency),
-      node('p','Date format: ' + formatHouseholdDate(new Date(),household.date_format)));
+      node('p','Date format: DD/MM/YYYY'));
     if (['owner','admin'].includes(service.membership.role)) {
       const form = node('form',null,{class:'form fcc-labeled-form'});
       const name = field(form,'family-name','Family / Home name','text',true,household.name);
       name.maxLength = 80;
       const currency = field(form,'currency','Currency','text',true,household.currency);
       currency.pattern = '[A-Za-z]{3}';
-      const date = field(form,'date-format','Date format',['eu','us','iso'],true,household.date_format);
       formAction(form,'Save household settings',async () => {
-        await service.updateHousehold(name.value.trim(),currency.value.toUpperCase(),date.value);
+        await service.updateHousehold(name.value.trim(),currency.value.toUpperCase(),household.date_format);
         if (!isCurrent()) return;
         render();
         message('Household settings saved.');
@@ -478,7 +477,7 @@ function renderDashboard(parent, rows, household) {
   }
   for (const [heading,lines] of [
     ['week',dates(rows.household_events.filter(item => item.event_date >= today),'event_date')
-      .map(item => item.event_date + ' · ' + item.title)],
+      .map(item => displayDate(item.event_date) + ' · ' + item.title)],
     ['reminders',[
       ...dates(openTasks,'due_date').map(item => item.title),
       ...dates(unpaid,'due_date').map(item => item.name),
@@ -593,7 +592,7 @@ function renderInvitations(parent) {
     const invitation = data[0];
     const url = new URL(location.pathname,location.origin); url.hash = `invite=${invitation.invitation_token}`;
     output.hidden = false;
-    output.replaceChildren(node('p','Copy this link and send it privately to the invited person. No email is sent automatically. The token is only displayed now.'),node('p',url.href),node('small',`Expires: ${new Date(invitation.expires_at).toLocaleString()}`),button('Hide invitation link',()=>{output.replaceChildren();output.hidden=true;},'secondary'));
+    output.replaceChildren(node('p','Copy this link and send it privately to the invited person. No email is sent automatically. The token is only displayed now.'),node('p',url.href),node('small',`Expires: ${displayTimestamp(invitation.expires_at)}`),button('Hide invitation link',()=>{output.replaceChildren();output.hidden=true;},'secondary'));
     output.append(button('Copy invitation link',async () => {
       try { await navigator.clipboard.writeText(url.href); message('Invitation link copied.'); }
       catch { message('Select and copy the displayed invitation link.',true); }
@@ -606,7 +605,7 @@ function renderInvitations(parent) {
     if (version !== epoch || !list.isConnected) return;
     list.replaceChildren();
     invitations.forEach(invite=>{
-      const row = node('p',`${invite.invited_email} · ${invite.role} · ${invite.status} · expires ${new Date(invite.expires_at).toLocaleString()}`);
+      const row = node('p',`${invite.invited_email} · ${invite.role} · ${invite.status} · expires ${displayTimestamp(invite.expires_at)}`);
       if (invite.status === 'pending') row.append(button('Revoke',()=>run(async()=>{
         const version = epoch; await service.revoke(invite.invitation_id);
         if (version !== epoch) return;
