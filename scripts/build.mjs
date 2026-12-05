@@ -1,4 +1,4 @@
-import { mkdir, rm, copyFile, cp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, rm, cp, readFile, writeFile } from 'node:fs/promises';
 
 export function publicConfig(env) {
   const url = env.SUPABASE_URL;
@@ -39,6 +39,19 @@ export function originalAppearance(source, shared) {
   return { html, css: styles.join('\n') };
 }
 
+export function bilingualLocalWorkspace(source) {
+  const languagePicker = id => `<label for="${id}">Language</label><select id="${id}">` +
+    '<option value="en" lang="en">English</option><option value="el" lang="el">Ελληνικά</option></select>';
+  const mainScript = /<script>\s*const \$=id=>document\.getElementById\(id\),KEY=.*?<\/script>/s;
+  if (!mainScript.test(source)) throw new Error('Missing original Local Workspace startup script.');
+  return source.replace(mainScript,'<script defer src="auth/local-workspace.js"></script>')
+    .replace('<p class="onboard-lead">',languagePicker('onboardLanguage')+'<p class="onboard-lead">')
+    .replace('<h3>🏡 Family & Home</h3>',languagePicker('localLanguage')+'\n<h3>🏡 Family & Home</h3>')
+    .replace('greeting.textContent = text','greeting.textContent = window.fccLocalTranslate?.(text) ?? text')
+    .replace('  setInterval(updateTimeGreeting, 60000);',
+      "  document.addEventListener('fcc-language-change', updateTimeGreeting);\n  setInterval(updateTimeGreeting, 60000);");
+}
+
 export async function build(env = process.env, { allowUnconfigured = false } = {}) {
   const hasConfig = Boolean(env.SUPABASE_URL || env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY);
   // Cloudflare may validate static assets before auth has been configured.
@@ -48,17 +61,15 @@ export async function build(env = process.env, { allowUnconfigured = false } = {
   await mkdir('dist/auth', { recursive: true });
   // Only the current local workspace and authenticated application are served.
   // Historical HTML snapshots, SQL, tests and environment files are excluded.
-  await Promise.all(['index.html', 'shared.html'].map(file => copyFile(file, `dist/${file}`)));
   await cp('auth', 'dist/auth', { recursive: true });
   const localWorkspace = await readFile('index.html','utf8');
   const appearance = originalAppearance(localWorkspace,await readFile('shared.html','utf8'));
   await writeFile('dist/auth/household-art.css',appearance.css);
   await writeFile('dist/shared.html',appearance.html);
-  await copyFile('index.html','dist/local.html');
-  if (config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co') {
-    // The staging entry opens the shared workspace. The original workspace remains on the same origin.
-    await writeFile('dist/index.html',appearance.html);
-  }
+  const bilingualLocal = bilingualLocalWorkspace(localWorkspace);
+  await writeFile('dist/local.html',bilingualLocal);
+  const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
+  await writeFile('dist/index.html',staging ? appearance.html : bilingualLocal);
   await writeFile('dist/auth/config.js', `window.FCC_AUTH_CONFIG = ${JSON.stringify(config).replaceAll('<', '\\u003c')};\n`);
   if (!config) console.log('Built static workspaces with shared authentication disabled: public Supabase configuration is absent.');
 }

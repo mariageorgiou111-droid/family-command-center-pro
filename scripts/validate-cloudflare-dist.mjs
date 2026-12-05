@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { lstat, readFile, readdir } from 'node:fs/promises';
-import { originalAppearance, publicConfig } from './build.mjs';
+import { bilingualLocalWorkspace, originalAppearance, publicConfig } from './build.mjs';
 
 const assets = [
   'index.html', 'local.html', 'shared.html', 'auth/household-art.css', 'auth/app.mjs', 'auth/config.js',
-  'auth/domains.mjs', 'auth/appearance.mjs', 'auth/modules.mjs', 'auth/language.mjs', 'auth/service.mjs', 'auth/style.css'
+  'auth/domains.mjs', 'auth/appearance.mjs', 'auth/modules.mjs', 'auth/language.mjs', 'auth/local-workspace.js', 'auth/service.mjs', 'auth/style.css'
 ];
 
 async function files(directory) {
@@ -25,10 +25,10 @@ const staging = builtConfig.includes('https://lytlyemzothzsmcbkgwx.supabase.co')
 const index = await readFile('index.html','utf8');
 const appearance = originalAppearance(index,await readFile('shared.html','utf8'));
 const generated = {
-  'local.html':index,
+  'local.html':bilingualLocalWorkspace(index),
   'shared.html':appearance.html,
   'auth/household-art.css':appearance.css,
-  'index.html':staging ? appearance.html : index
+  'index.html':staging ? appearance.html : bilingualLocalWorkspace(index)
 };
 for (const path of assets.filter(path => path !== 'auth/config.js')) {
   const output = await readFile(`dist/${path}`);
