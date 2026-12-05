@@ -16,6 +16,10 @@ const root = document.querySelector('#app');
 const status = document.querySelector('#status');
 const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
+const localAccountLanguage = config?.localTest === true && location.hostname === '127.0.0.1' &&
+  /^http:\/\/127\.0\.0\.1:[0-9]+$/.test(config.url);
+const accountLanguageKey = 'fcc_ui_language';
+let savingLanguage = false;
 const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
 const callback = new URL(location.href);
 const invitationLanguage = callback.searchParams.get('lang');
@@ -111,7 +115,9 @@ function removePrivateViews(keepAppearance = false) {
 }
 async function refreshSession(next) {
   const version = ++epoch;
-  session = next; loadLanguage(next?.user.id); ready = false; service.clear(); removePrivateViews();
+  session = next;
+  loadLanguage(next?.user.id, 'en', localAccountLanguage ? next?.user.user_metadata?.[accountLanguageKey] : undefined);
+  ready = false; service.clear(); removePrivateViews();
   root.setAttribute('aria-busy', 'true');
   if (!next) {
     ready = true; root.setAttribute('aria-busy', 'false'); message(); render(); return;
@@ -188,11 +194,33 @@ function languagePicker(parent, name, label) {
 
 function renderLanguagePicker(parent) {
   const select = languagePicker(parent,'language','Language');
-  select.addEventListener('change', () => {
-    setLanguage(select.value, session?.user.id);
+  select.disabled = savingLanguage;
+  select.addEventListener('change', async () => {
+    const language = select.value;
+    if (savingLanguage || !['en','el'].includes(language)) return;
+    const userId = session?.user.id;
+    const saveToAccount = localAccountLanguage && Boolean(userId) && !recovery && !activation;
+    savingLanguage = saveToAccount;
+    setLanguage(language, userId);
     message();
     render();
-    document.querySelector('select[name=language]')?.focus();
+    if (!saveToAccount) {
+      document.querySelector('select[name=language]')?.focus();
+      return;
+    }
+    let saved = false;
+    try {
+      const {error} = await client.auth.updateUser({data:{[accountLanguageKey]:language}});
+      saved = !error;
+    } catch { /* The browser preference remains available on network failure. */ }
+    finally {
+      savingLanguage = false;
+      const picker = document.querySelector('select[name=language]');
+      if (picker) picker.disabled = false;
+    }
+    if (session?.user.id === userId && ready) {
+      message(saved ? 'Language saved to your account.' : 'Could not save your language to your account.',!saved);
+    }
   });
 }
 
@@ -661,6 +689,10 @@ if (!config?.url || !config?.key || !window.supabase?.createClient) {
   service = new HouseholdService(client);
   // Do not call asynchronous Supabase APIs while its auth callback holds a lock.
   client.auth.onAuthStateChange((event,next)=>{
+    if (localAccountLanguage && event === 'USER_UPDATED' && savingLanguage && next && session?.user.id === next.user.id) {
+      session = next;
+      return;
+    }
     if (event === 'PASSWORD_RECOVERY') recovery = true;
     // Clear protected views synchronously, including on another tab's sign-out.
     ++epoch; service.clear(); ready = false; removePrivateViews();

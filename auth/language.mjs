@@ -4,6 +4,8 @@ Shared household · Family Command Center PRO|Κοινό νοικοκυριό ·
 Loading secure session…|Φόρτωση ασφαλούς σύνδεσης…
 Enable JavaScript to sign in. Your local data has not been changed.|Ενεργοποιήστε τη JavaScript για να συνδεθείτε. Τα τοπικά δεδομένα παραμένουν ίδια.
 Language|Γλώσσα
+Language saved to your account.|Η γλώσσα αποθηκεύτηκε στον λογαριασμό σας.
+Could not save your language to your account.|Η γλώσσα δεν αποθηκεύτηκε στον λογαριασμό σας.
 Completed at|Ολοκληρώθηκε
 Home care record ID|Κωδικός εγγραφής συντήρησης
 Name|Όνομα
@@ -518,10 +520,10 @@ export function setLanguage(next, userId) {
   try { localStorage.setItem(preferenceKey(userId),next); } catch { /* Storage can be unavailable. */ }
   loadLanguage(userId,next);
 }
-export function loadLanguage(userId, fallback='en') {
+export function loadLanguage(userId, fallback='en', accountLanguage) {
   let saved;
   try { saved=localStorage.getItem(preferenceKey(userId)) ?? localStorage.getItem(preferenceKey()); } catch { /* Use the default. */ }
-  language = (saved ?? fallback) === 'el' ? 'el' : 'en';
+  language = (['en','el'].includes(accountLanguage) ? accountLanguage : saved ?? fallback) === 'el' ? 'el' : 'en';
   document.documentElement.lang=language;
 }
 export function errorMessage(text) {
