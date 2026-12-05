@@ -1,3 +1,4 @@
+import { currentLanguage, errorMessage, loadLanguage, locale, localizeMarkup, setLanguage, t } from './language.mjs';
 import { HouseholdService, takeInvitation, routeFor } from './service.mjs';
 import { domains } from './domains.mjs';
 import { displayDate, displayTimestamp, mountModule } from './modules.mjs';
@@ -17,6 +18,12 @@ const config = window.FCC_AUTH_CONFIG;
 let session = null, service, client, epoch = 0, pendingToken = takeInvitation(location, history);
 const staging = config?.url === 'https://lytlyemzothzsmcbkgwx.supabase.co';
 const callback = new URL(location.href);
+const invitationLanguage = callback.searchParams.get('lang');
+if (['en','el'].includes(invitationLanguage)) {
+  setLanguage(invitationLanguage);
+  callback.searchParams.delete('lang');
+  history.replaceState(null, '', callback.pathname + callback.search + callback.hash);
+} else loadLanguage();
 const callbackFragment = new URLSearchParams(callback.hash.slice(1));
 const activationToken = callbackFragment.get('activate');
 let activation = staging && activationToken !== null
@@ -33,14 +40,14 @@ if (staging && (activation || callback.searchParams.has('join') || callbackFragm
 let ready = false, busy = false, stopRecordSync;
 const recordSyncInterval = 5000;
 
-function node(tag, text, attrs = {}) {
+function node(tag, text, attrs = {}, translate = true) {
   const el = document.createElement(tag);
-  if (text !== null) el.textContent = text;
+  if (text !== null) el.textContent = translate ? t(text) : text;
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
   return el;
 }
 function message(text = '', error = false) {
-  status.textContent = text;
+  status.textContent = error && text ? errorMessage(text) : t(text);
   status.className = error ? 'error' : '';
 }
 function button(label, action, kind = '') {
@@ -104,7 +111,7 @@ function removePrivateViews(keepAppearance = false) {
 }
 async function refreshSession(next) {
   const version = ++epoch;
-  session = next; ready = false; service.clear(); removePrivateViews();
+  session = next; loadLanguage(next?.user.id); ready = false; service.clear(); removePrivateViews();
   root.setAttribute('aria-busy', 'true');
   if (!next) {
     ready = true; root.setAttribute('aria-busy', 'false'); message(); render(); return;
@@ -136,6 +143,8 @@ async function logout() {
 }
 function render() {
   if (!ready) return;
+  document.title = t('Shared household · Family Command Center PRO');
+  document.querySelector('body > header > span').textContent = t('Shared household');
   if (staging && !recovery && session && service.membership && (activation || pendingToken)) {
     activation = null;
     pendingToken = '';
@@ -152,7 +161,7 @@ function render() {
   removePrivateViews(route === 'household');
   if (session) {
     const bar = node('div', null, { class: 'toolbar' });
-    bar.append(node('p', `Signed in as ${session.user.email}`), button('Sign out', () => run(logout), 'secondary'));
+    bar.append(node('p', t('Signed in as') + ' ' + session.user.email), button('Sign out', () => run(logout), 'secondary'));
     root.append(bar);
   }
   if (staging && route === 'signup') renderAuth('login');
@@ -169,8 +178,27 @@ async function activateInvitation(token, password) {
   return data;
 }
 
+function languagePicker(parent, name, label) {
+  const select = field(parent,name,label,[]);
+  select.append(node('option','English',{value:'en',lang:'en'}),
+    node('option','Ελληνικά',{value:'el',lang:'el'}));
+  select.value = currentLanguage();
+  return select;
+}
+
+function renderLanguagePicker(parent) {
+  const select = languagePicker(parent,'language','Language');
+  select.addEventListener('change', () => {
+    setLanguage(select.value, session?.user.id);
+    message();
+    render();
+    document.querySelector('select[name=language]')?.focus();
+  });
+}
+
 function renderActivation() {
   const section = panel('Set your password');
+  renderLanguagePicker(section);
   if (activation.failed) {
     section.append(node('p','This invitation is invalid, expired or already used. Ask the household owner to send a new invitation.'));
     section.append(button('Back to sign in', () => { activation = null; go('login'); }, 'secondary'));
@@ -195,7 +223,7 @@ function renderActivation() {
     })));
     return;
   }
-  section.append(node('p', `Invited email: ${activation.email}`));
+  section.append(node('p', t('Invited email:')+' '+activation.email));
   const form = node('form'); section.append(form);
   const password = field(form,'password',`Password (at least ${minimumPasswordLength} characters)`,'password');
   const confirm = field(form,'confirm','Confirm password','password');
@@ -239,6 +267,7 @@ function renderActivation() {
 function renderAuth(route) {
   const titles = { login:'Sign in', signup:'Create your account', forgot:'Reset your password', reset:'Choose a new password' };
   const section = panel(titles[route]);
+  renderLanguagePicker(section);
   section.append(node('p', 'Each household member needs their own account. Use the email address your invitation was sent to.'));
   const form = node('form'); section.append(form);
   const email = route !== 'reset' ? field(form,'email','Email','email',true,invitationEmail) : null;
@@ -322,6 +351,7 @@ const dashboardTables = ['household_events','household_tasks','household_bills',
 async function renderHousehold() {
   const version = epoch;
   const section = document.querySelector('#original-shell').content.firstElementChild.cloneNode(true);
+  localizeMarkup(section);
   root.append(section);
   const isCurrent = () => version === epoch && section.isConnected;
   let household;
@@ -332,10 +362,10 @@ async function renderHousehold() {
   document.querySelector('#original-appearance').media = 'all';
   document.body.classList.add('original-household');
   const nav = section.querySelector('nav');
-  nav.setAttribute('aria-label','Household navigation');
+  nav.setAttribute('aria-label',t('Household navigation'));
   const page = Object.keys(householdPages).find(name => pageRoute(name) === location.hash.slice(1)) || 'Dashboard';
   Object.keys(householdPages).forEach((name,index) => {
-    const entry = button(navIcons[index] + ' ' + name, () => { location.hash = pageRoute(name); });
+    const entry = button(navIcons[index] + ' ' + t(name), () => { location.hash = pageRoute(name); });
     if (name === page) {
       entry.classList.add('active');
       entry.setAttribute('aria-current','page');
@@ -353,7 +383,7 @@ async function renderHousehold() {
     const night = hour < 5 || hour >= 18;
     const greeting = hour >= 5 && hour < 12 ? 'Good morning' : night ? 'Good evening' : 'Good afternoon';
     const name = appearancePreference('fccUserName');
-    section.querySelector('#timeGreeting').textContent = greeting + (name ? ', ' + name : '') + ' ♥';
+    section.querySelector('#timeGreeting').textContent = t(greeting) + (name ? ', ' + name : '') + ' ♥';
     section.querySelector('#timeSky').textContent = night ? '☾' : '';
     section.querySelector('#timeSky').classList.toggle('household-night',night);
     section.querySelector('#homeName').textContent = household.name;
@@ -367,8 +397,8 @@ async function renderHousehold() {
   if (page === 'Settings') {
     const settings = node('div',null,{class:'section',id:'settings'});
     settings.append(node('h2','Manage Household'),
-      node('p',household.name + ' · ' + service.membership.role),
-      node('p','Currency: ' + household.currency),
+      node('p',household.name + ' · ' + t(service.membership.role)),
+      node('p',t('Currency:') + ' ' + household.currency),
       node('p','Date format: DD/MM/YYYY'));
     if (['owner','admin'].includes(service.membership.role)) {
       const form = node('form',null,{class:'form fcc-labeled-form'});
@@ -386,6 +416,7 @@ async function renderHousehold() {
       renderInvitations(settings);
     }
 
+    renderLanguagePicker(settings);
     settings.append(appearanceSettings(updateAppearance));
     if (toolbar) settings.append(toolbar);
     const local = node('a','Open local workspace',{href:'local.html'});
@@ -450,7 +481,7 @@ function formatHouseholdDate(date, format) {
 }
 
 function renderDashboard(parent, rows, household) {
-  const money = new Intl.NumberFormat(undefined,{style:'currency',currency:household.currency});
+  const money = new Intl.NumberFormat(locale(),{style:'currency',currency:household.currency});
   const now = new Date();
   const today = formatHouseholdDate(now,'iso');
   const end = new Date(now);
@@ -464,6 +495,7 @@ function renderDashboard(parent, rows, household) {
     total(list.filter(item => item.transaction_type === 'Expense'),'amount');
   const income = total(monthly.filter(item => item.transaction_type === 'Income'),'amount');
   const dashboard = document.querySelector('#original-dashboard').content.firstElementChild.cloneNode(true);
+  localizeMarkup(dashboard);
   for (const [id,value] of [
     ['taskCount',openTasks.length],['billTotal',money.format(total(unpaid,'amount'))],
     ['balance',money.format(net(rows.household_transactions))],['savingRate',income ? (100 * net(monthly) / income).toFixed(1) + '%' : '0.0%']
@@ -487,10 +519,10 @@ function renderDashboard(parent, rows, household) {
     ['budget',rows.household_budgets.map(item => item.category + ' · ' +
       money.format(spent.get(item.category) || 0) + ' / ' + money.format(item.amount))],
     ['mealPreview',rows.household_meals.filter(item => item.day_of_week === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][now.getDay()])
-      .map(item => item.meal_type + ' · ' + item.meal_name)]
+      .map(item => t(item.meal_type) + ' · ' + item.meal_name)]
   ]) {
     const card = dashboard.querySelector('#' + heading);
-    for (const line of lines.slice(0,8)) card.append(node('p',line,{class:'row'}));
+    for (const line of lines.slice(0,8)) card.append(node('p',line,{class:'row'},false));
     if (!lines.length) card.append(node('p','Nothing scheduled.',{class:'note'}));
   }
 }
@@ -574,11 +606,13 @@ function renderInvitations(parent) {
   const form = node('form'), output = node('output'); output.hidden = true;
   const email = field(form,'invite-email','Their email','email');
   const role = field(form,'role','Role',['member','admin']);
+  const inviteLanguage = staging && service.membership.role === 'owner'
+    ? languagePicker(form,'invite-language','Invitation email language') : null;
   formAction(form,staging && service.membership.role === 'owner' ? 'Send invitation email' : 'Create invitation',async()=>{
     const version = epoch;
     if (staging && service.membership.role === 'owner') {
       const { error } = await client.functions.invoke('send-household-invite', {
-        body: { email: email.value.trim(), role: role.value }
+        body: { email: email.value.trim(), role: role.value, language: inviteLanguage.value }
       });
       if (error) {
         const details = await error.context?.json?.().catch(() => null);
@@ -592,7 +626,7 @@ function renderInvitations(parent) {
     const invitation = data[0];
     const url = new URL(location.pathname,location.origin); url.hash = `invite=${invitation.invitation_token}`;
     output.hidden = false;
-    output.replaceChildren(node('p','Copy this link and send it privately to the invited person. No email is sent automatically. The token is only displayed now.'),node('p',url.href),node('small',`Expires: ${displayTimestamp(invitation.expires_at)}`),button('Hide invitation link',()=>{output.replaceChildren();output.hidden=true;},'secondary'));
+    output.replaceChildren(node('p','Copy this link and send it privately to the invited person. No email is sent automatically. The token is only displayed now.'),node('p',url.href),node('small',t('Expires:') + ' ' + displayTimestamp(invitation.expires_at)),button('Hide invitation link',()=>{output.replaceChildren();output.hidden=true;},'secondary'));
     output.append(button('Copy invitation link',async () => {
       try { await navigator.clipboard.writeText(url.href); message('Invitation link copied.'); }
       catch { message('Select and copy the displayed invitation link.',true); }
@@ -605,7 +639,7 @@ function renderInvitations(parent) {
     if (version !== epoch || !list.isConnected) return;
     list.replaceChildren();
     invitations.forEach(invite=>{
-      const row = node('p',`${invite.invited_email} · ${invite.role} · ${invite.status} · expires ${displayTimestamp(invite.expires_at)}`);
+      const row = node('p',`${invite.invited_email} · ${t(invite.role)} · ${t(invite.status)} · ${t('expires')} ${displayTimestamp(invite.expires_at)}`);
       if (invite.status === 'pending') row.append(button('Revoke',()=>run(async()=>{
         const version = epoch; await service.revoke(invite.invitation_id);
         if (version !== epoch) return;

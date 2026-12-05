@@ -50,7 +50,13 @@ Deno.serve(async (request) => {
     if (error?.code === "23505") return reply(409, "A pending invitation or membership already exists. Revoke a pending invitation before sending again.");
     if (error || !invitation) return reply(400, "Could not create the household invitation.");
 
+    const greek = body?.language === "el";
+    const subject = greek ? "Πρόσκληση στο Family Command Center PRO" :
+      "You’ve been invited to Family Command Center PRO";
+    const linkLabel = greek ? "Ανοίξτε την πρόσκληση στο νοικοκυριό" : "Open household invitation";
     const redirect = new URL("/shared", origin);
+    if (greek) redirect.searchParams.set("lang", "el");
+    else if (body?.language === "en") redirect.searchParams.set("lang", "en");
     redirect.hash = new URLSearchParams({ activate: invitation.invitation_token }).toString();
     const delivered = await fetch("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
@@ -59,9 +65,9 @@ Deno.serve(async (request) => {
       body: JSON.stringify({
         sender: { email: sender, name: "Family Command Center PRO" },
         to: [{ email }],
-        subject: "You’ve been invited to Family Command Center PRO",
-        textContent: `Open your household invitation: ${redirect.href}`,
-        htmlContent: `<p><a href="${redirect.href}">Open household invitation</a></p>`,
+        subject,
+        textContent: `${linkLabel}: ${redirect.href}`,
+        htmlContent: `<p><a href="${redirect.href}">${linkLabel}</a></p>`,
       }),
     }).then((response) => response.ok, () => false);
     if (delivered) return reply(200);

@@ -1,3 +1,4 @@
+import { locale, localizeMarkup, t } from './language.mjs';
 import { domains } from './domains.mjs';
 
 const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -48,10 +49,11 @@ export function mountModule(page, target, context, reload) {
   const [id,...keys] = sections[page];
   const template = document.querySelector('#original-modules');
   const section = template.content.querySelector('#'+id).cloneNode(true);
+  localizeMarkup(section);
   section.classList.add('active');
   target.append(section);
   const el = id => section.querySelector('#'+id);
-  const money = new Intl.NumberFormat(undefined,{style:'currency',currency:household.currency});
+  const money = new Intl.NumberFormat(locale(),{style:'currency',currency:household.currency});
   const now = new Date();
   const today = dayString(now);
   let rows = {};
@@ -146,7 +148,7 @@ export function mountModule(page, target, context, reload) {
         Array.from({length:31},(_,i)=>String(i+1)) :
         ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
       const select=el('cleanDay');
-      select.replaceChildren(...choices.map(value=>node('option',frequency==='Monthly' ? 'Day '+value+' of each month' : value,{value})));
+      select.replaceChildren(...choices.map(value=>node('option',frequency==='Monthly' ? t('Day of each month')+' '+value : value,{value})));
       if (choices.includes(selected)) select.value=selected;
     }
 
@@ -211,13 +213,13 @@ export function mountModule(page, target, context, reload) {
       for (const [column,input] of inputs) {
         const value=row[column] ?? '';
         if (input.tagName==='SELECT' && value && !Array.from(input.options).some(option=>option.value===value)) {
-          input.append(node('option',String(value),{value:String(value)}));
+          input.append(node('option',String(value),{value:String(value)},false));
         }
         input.value=value;
         dateReadouts.get(input)?.();
         input.disabled=column===domain.key || column==='home_care_item_id';
       }
-      save.textContent='Save changes';
+      save.textContent=t('Save changes');
       cancel.hidden=false;
       form.scrollIntoView({block:'nearest'});
       inputs.find(([,input])=>!input.disabled)?.[1].focus();
@@ -225,18 +227,18 @@ export function mountModule(page, target, context, reload) {
 
     function renderRow(row) {
       const heading = row.title || row.name || row.description || row.meal_name || row.item_name ||
-        row.category || (rows.home_care_items || []).find(item=>item.id===row.home_care_item_id)?.title || 'Service entry';
+        row.category || (rows.home_care_items || []).find(item=>item.id===row.home_care_item_id)?.title || t('Service entry');
       const card=node('article',null,{class:'row shared-module-row'});
       const details=node('span');
-      details.append(node('b',heading));
+      details.append(node('b',heading,{},false));
       const extra=domain.fields.filter(([column])=>!['title','name','description','meal_name','item_name','home_care_item_id','completed_at'].includes(column))
         .map(([column,label,type])=>{
           const value=row[column];
           if (value==null || value==='') return '';
-          const display=type==='checkbox' ? value ? 'Yes' : 'No' :
+          const display=type==='checkbox' ? value ? t('Yes') : t('No') :
             ['cost','amount','target_amount','saved_amount'].includes(column) ? money.format(value) :
             type==='date' ? displayDate(value) : type==='datetime-local' ? displayTimestamp(value) : value;
-          return label+': '+display;
+          return t(label)+': '+(Array.isArray(type) ? t(display) : display);
         }).filter(Boolean);
       details.append(node('small',extra.join(' · ')));
       const actions=node('span',null,{class:'shared-row-actions'});
@@ -260,7 +262,7 @@ export function mountModule(page, target, context, reload) {
         const prior=parent.value;
         const choices=rows.home_care_items || [];
         parent.replaceChildren(node('option',choices.length ? 'Select maintenance item' : 'Add a maintenance item first',{value:''}),
-          ...choices.map(item=>node('option',item.title,{value:item.id})));
+          ...choices.map(item=>node('option',item.title,{value:item.id},false)));
         parent.value=prior;
         parent.required=true;
         save.disabled=!choices.length;
@@ -271,7 +273,7 @@ export function mountModule(page, target, context, reload) {
         const selected=filter.value;
         el('taskCategoryChoices').replaceChildren(...categories.map(value=>node('option',null,{value})));
         filter.replaceChildren(node('option','All categories',{value:''}),node('option','Uncategorized',{value:'-'}),
-          ...categories.map(value=>node('option',value,{value:'category:'+value})));
+          ...categories.map(value=>node('option',value,{value:'category:'+value},false)));
         filter.value=Array.from(filter.options).some(option=>option.value===selected) ? selected : '';
         if (el('taskFilter').selectedIndex>0) visible=visible.filter(row=>row.priority===el('taskFilter').value);
         if (filter.value) visible=visible.filter(row=>filter.value==='-' ? !row.category : row.category===filter.value.slice(9));
@@ -322,7 +324,7 @@ export function mountModule(page, target, context, reload) {
     el('reportYear').setAttribute('aria-label','Report year');
     for (let month=0;month<12;month++) {
       const value=String(month+1).padStart(2,'0');
-      el('reportMonth').append(node('option',new Intl.DateTimeFormat('en-GB',{month:'long'}).format(new Date(2026,month,1)),{value}));
+      el('reportMonth').append(node('option',new Intl.DateTimeFormat(locale(),{month:'long'}).format(new Date(2026,month,1)),{value}));
     }
     const fillYears=()=>{
       const previous=el('reportYear').value || today.slice(0,4);
@@ -384,8 +386,8 @@ export function mountModule(page, target, context, reload) {
         breakdown(list,legend,chart);
       }
       el('reportMonth').hidden=mode==='annual';
-      el('reportSummary').replaceChildren(node('p',monthly.length+' transactions'));
-      el('annualInsights').replaceChildren(node('p',yearly.length+' transactions'));
+      el('reportSummary').replaceChildren(node('p',monthly.length+' '+t('transactions')));
+      el('annualInsights').replaceChildren(node('p',yearly.length+' '+t('transactions')));
       const months = Array.from(el('reportMonth').options).map(option=>[
         option.textContent,totals(yearly.filter(row=>row.transaction_date.slice(5,7)===option.value))
       ]);
@@ -394,13 +396,13 @@ export function mountModule(page, target, context, reload) {
         const bar=node('div',null,{class:'shared-finance-bar'});
         bar.append(node('b',label));
         ['Income','Expenses'].forEach((kind,index)=>{
-          const meter=node('progress',null,{value:String(values[index]),max:String(maximum),'aria-label':label+' '+kind});
-          bar.append(node('span',kind+' '+money.format(values[index])),meter);
+          const meter=node('progress',null,{value:String(values[index]),max:String(maximum),'aria-label':label+' '+t(kind)});
+          bar.append(node('span',t(kind)+' '+money.format(values[index])),meter);
         });
         return bar;
       }));
-      el('annualExtra').replaceChildren(node('p','Open bills: '+money.format(bills.filter(row=>!row.is_paid).reduce((n,row)=>n+Number(row.amount),0))),
-        node('p','Saved in goals: '+money.format((rows.savings_goals || []).reduce((n,row)=>n+Number(row.saved_amount),0))));
+      el('annualExtra').replaceChildren(node('p',t('Open bills:')+' '+money.format(bills.filter(row=>!row.is_paid).reduce((n,row)=>n+Number(row.amount),0))),
+        node('p',t('Saved in goals:')+' '+money.format((rows.savings_goals || []).reduce((n,row)=>n+Number(row.saved_amount),0))));
     });
   }
 
@@ -427,7 +429,7 @@ export function mountModule(page, target, context, reload) {
     showError() {
       rows={};
       for (const key of keys) el(specs[key][1]).replaceChildren();
-      localMessage.textContent='Unable to load shared records. Retrying automatically…';
+      localMessage.textContent=t('Unable to load shared records. Retrying automatically…');
     }
   };
 }

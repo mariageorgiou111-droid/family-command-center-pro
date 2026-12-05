@@ -104,6 +104,25 @@ try {
   assert.equal(await evaluate('localStorage.getItem("fccThemeMode")'),'manual');
   assert.equal(await evaluate('document.querySelector("#original-appearance").media'),'all');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= 390'),true);
+  const setLanguage = language => evaluate(`(() => {
+    const select = document.querySelector('select[name=language]');
+    select.value = '${language}';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  await setLanguage('el');
+  await wait('document.documentElement?.lang === "el" && document.querySelector("#app").textContent.includes("Γλώσσα")');
+  const greekPages = {dashboard:'Αρχική',calendar:'Ημερολόγιο',tasks:'Εργασίες','home-care':'Φροντίδα σπιτιού',finance:'Οικονομικά',meals:'Γεύματα',settings:'Ρυθμίσεις'};
+  for (const [width,height] of [[1920,1080],[1366,768],[1024,768],[768,1024],[390,844],[320,720]]) {
+    await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width < 900});
+    for (const [page,label] of Object.entries(greekPages)) {
+      await evaluate(`location.hash=${JSON.stringify(page)}`);
+      await wait(`document.querySelector('#nav [aria-current=page]')?.textContent.endsWith(${JSON.stringify(label)})`);
+      assert.equal(await evaluate(`document.documentElement.scrollWidth <= ${width}`),true,`Greek ${page} overflows at ${width}px`);
+    }
+  }
+  assert.equal(await evaluate('Object.keys(localStorage).some(key=>key.startsWith("fcc.language.") && key!=="fcc.language.guest" && localStorage.getItem(key)==="el")'),true);
+  await setLanguage('en');
+  await wait('document.querySelector("#app").textContent.includes("Invite Member")');
   for (const [width,height] of [[1920,1080],[1366,768],[1024,768],[768,1024],[390,844],[320,720]]) {
     await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width < 900});
     for (const page of ['dashboard','calendar','tasks','home-care','finance','meals','settings']) {
@@ -187,6 +206,11 @@ try {
   await wait('document.body.innerText.includes("invalid, expired or already used")');
   assert.equal(await evaluate('location.search.includes("join")'),false);
   const activationUrl = (token) => '/shared.html?staging-test#activate='+token;
+  await navigate('/shared.html?staging-test&lang=el#activate='+'e'.repeat(64));
+  await wait('document.documentElement.lang === "el" && document.querySelector("h1")?.textContent !== "Set your password"');
+  assert.equal(await evaluate('location.search.includes("lang=")'),false);
+  await setLanguage('en');
+  await wait('document.querySelector("h1")?.textContent === "Set your password"');
   await navigate(activationUrl('e'.repeat(64)));
   await wait('document.querySelector("h1")?.textContent === "Set your password"');
   await click('Verify invitation');
