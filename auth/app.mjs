@@ -136,6 +136,12 @@ async function logout() {
 }
 function render() {
   if (!ready) return;
+  if (staging && !recovery && session && service.membership && (activation || pendingToken)) {
+    activation = null;
+    pendingToken = '';
+    invitationEmail = '';
+    history.replaceState(null, '', location.pathname + location.search + '#dashboard');
+  }
   if (activation) {
     removePrivateViews();
     renderActivation();
@@ -220,7 +226,9 @@ function renderActivation() {
     }
     if (!result.activated) throw new Error('Activation could not finish.');
     activation = null;
+    pendingToken = '';
     invitationEmail = result.email;
+    history.replaceState(null, '', location.pathname + location.search + '#dashboard');
     const { error } = await client.auth.signInWithPassword({ email: result.email, password: value });
     if (error) {
       go('login');
@@ -625,16 +633,24 @@ if (!config?.url || !config?.key || !window.supabase?.createClient) {
     ++epoch; service.clear(); ready = false; removePrivateViews();
     setTimeout(()=>refreshSession(next),0);
   });
-  const initialEpoch = epoch;
-  client.auth.getSession().then(({data,error})=>{
-    if (initialEpoch !== epoch) return;
+  const restoreSession = async () => {
+    const version = ++epoch;
+    ready = false;
+    const { data, error } = await client.auth.getSession();
+    if (version !== epoch) return;
     if (error) { message('Unable to restore session. Reload to retry.',true); return; }
-    refreshSession(data.session);
-  });
+    await refreshSession(data.session);
+  };
+  restoreSession();
   window.addEventListener('hashchange',()=>{
-    if (new URLSearchParams(location.hash.slice(1)).has('invite')) pendingToken = takeInvitation(location,history);
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    if (staging && (fragment.has('activate') || fragment.has('fcc_activation'))) {
+      location.reload();
+      return;
+    }
+    if (fragment.has('invite')) pendingToken = takeInvitation(location,history);
     render();
   });
   window.addEventListener('pagehide',()=>{service.clear();removePrivateViews();});
-  window.addEventListener('pageshow',event=>{if(event.persisted) refreshSession(session);});
+  window.addEventListener('pageshow',event=>{if(event.persisted) restoreSession();});
 }
